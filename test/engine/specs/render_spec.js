@@ -125,31 +125,40 @@ module.exports = ({
     });
 
     it('crops each tile to its ink box plus one pixel of guard', async () => {
-      const tiles = await js(`(() => {
+      const glyphs = ['l', 'i', 'M', 'g', 'W', '丨'];
+      const info = await js(`(() => {
         const r = window.__textRenderer;
         r._ensureScene();
         const atlas = r.atlas;
         const out = {};
-        for (const ch of ['l', 'i', 'M', 'g', 'W', '丨']) {
+        for (const ch of ${JSON.stringify(glyphs)}) {
           const t = atlas.get(ch, 0);
-          if (t) out[ch] = { w: t.w, h: t.h, x0: t.x0, y0: t.y0 };
+          if (!t) continue;
+          // The glyph's own ink box at this size, from the same measurement the
+          // tile is cropped from.
+          const m = atlas.measureCtx.measureText(ch);
+          out[ch] = {
+            w: t.w, h: t.h,
+            inkW: Math.ceil(m.actualBoundingBoxLeft + m.actualBoundingBoxRight),
+            inkH: Math.ceil(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent),
+          };
         }
         return { tiles: out, size: atlas.size, cellW: r.cellW, lineH: r.lineH };
       })()`);
 
-      for (const [ch, tile] of Object.entries(tiles.tiles)) {
+      for (const [ch, tile] of Object.entries(info.tiles)) {
         ok(tile.w >= 1 && tile.h >= 1, `${ch} tile is at least one pixel: ${JSON.stringify(tile)}`);
-        ok(tile.w <= tiles.size && tile.h <= tiles.size, `${ch} fits the atlas`);
-        // At a small font a stem can fill the whole cell (8 px wide at 16 px),
-        // so "narrower than the cell" is a <=, not a <.
-        ok(tile.w <= tiles.cellW, `${ch} tile is not wider than a cell: ${tile.w} <= ${tiles.cellW}`);
+        ok(tile.w <= info.size && tile.h <= info.size, `${ch} fits the atlas`);
+        // Cropped to the ink box + one pixel of guard each side (plus a pixel of
+        // floor/ceil and the phase): this is the invariant, and unlike a cell
+        // comparison it holds at every size - a stem can fill its cell exactly at
+        // 16 px, and Monofur's M flares wider than its advance.
+        ok(tile.w <= tile.inkW + 4, `${ch} tile ${tile.w} is its ink box (${tile.inkW}) plus guard`);
+        ok(tile.h <= tile.inkH + 4, `${ch} tile ${tile.h} is its ink box (${tile.inkH}) plus guard`);
       }
-      // Tiles are ink boxes, not cells: a narrow glyph must be narrower than the
-      // cell it is drawn in (Monofur's stems have flares, so this is a cell
-      // comparison rather than a pixel count).
-      ok(tiles.tiles.l.w < tiles.cellW, `a stem tile is narrower than the cell: ${tiles.tiles.l.w} < ${tiles.cellW}`);
-      ok(tiles.tiles.W.w > tiles.tiles.l.w, `a wide glyph has a wider tile: ${tiles.tiles.W.w} > ${tiles.tiles.l.w}`);
-      ok(tiles.tiles.l.h < tiles.lineH, 'a tile is shorter than the line box');
+      // And the crop is real: a stem tile is a fraction of a wide glyph's.
+      ok(info.tiles.l.w < info.tiles.W.w, `a stem tile is narrower than a wide one: ${info.tiles.l.w} < ${info.tiles.W.w}`);
+      ok(info.tiles.l.h < info.lineH, 'a tile is shorter than the line box');
     });
 
     it('maps every glyph quad to its texels 1:1', async () => {

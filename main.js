@@ -10,6 +10,10 @@ app.commandLine.appendSwitch('force-color-profile', 'srgb');
 // Grayscale antialiasing only. We sample glyph *coverage* (alpha) from a canvas,
 // so subpixel/LCD text would corrupt the atlas.
 app.commandLine.appendSwitch('disable-lcd-text');
+// A GPU-less environment (a VM, a CI runner) otherwise loses its GPU process and
+// draws nothing at all: allow Chromium's software WebGL fallback. It is only a
+// fallback, so a machine with a GPU still uses it.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 // NVIM=1 npm start  ->  Neovim as the editing engine (see docs/nvim-rpc.md)
 const USE_NVIM = Boolean(process.env.NVIM);

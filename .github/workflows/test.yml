@@ -181,9 +181,11 @@ jobs:
         run: npm run test:engine
 
   render:
-    # Tier 2: pixel goldens are recorded on macOS, so they only gate a pinned
-    # macOS runner. The PIXEL_TEST gate is on the job, not the suite.
-    runs-on: macos-14
+    # Tier 2: pixel goldens are recorded on macOS, so they only gate a macOS
+    # runner. The PIXEL_TEST gate is on the job, not the suite. `macos-14` never
+    # acquired a runner (cancelled in a second, no steps), so this uses the
+    # `macos-latest` label, which does.
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
