@@ -91,9 +91,15 @@ module.exports = ({
       await expect({ lines: ['one', 'two'] });
 
       await press('v');
+      // Wait for visual mode before extending, or a slow machine can have both
+      // keys in flight when the first frame lands.
+      await expect({ gridMode: 'visual' });
       await press('l');
-      const frame = await waitFor((f) => f.gridMode === 'visual'
-        && f.grid[f.visibleRows - 1].startsWith('-- VISUAL --'), 'visual mode and its mode line');
+      // And wait for the *count*, which is what `l` changes: a wait on the mode
+      // line alone matches the frame from before the key (learned the hard way
+      // in CI, where the count was read as 1).
+      const frame = await waitFor((f) => /^-- VISUAL --.*\s2$/.test(f.grid[f.visibleRows - 1]),
+        'the selection count');
 
       match(frame.grid[frame.visibleRows - 1], /^-- VISUAL --/, 'the mode line');
       match(frame.grid[frame.visibleRows - 1], /2$/, 'the pending count');

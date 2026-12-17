@@ -258,6 +258,23 @@ before touching the engine, the renderer or the test harness.
     same class of difference covers `macos-titlebar-style` and colorschemes:
     compare like-for-like configs before calling it a bug.
 
+32. Waiting for the mode is not waiting for the effect. Two CI flakes, one
+    pattern: `waitFor(f => f.gridMode !== 'cmdline_normal')` matched the frame
+    where Neovim had left the cmdline but the message row was still `:` (1 run in
+    3), and `waitFor(f => f.gridMode === 'visual')` matched the frame from before
+    `l` (count 1 instead of 2). Both are fixed by waiting for the *field being
+    asserted* - the message row's text, the mode line's count - and 10
+    consecutive runs then agreed with a real TUI (`tmux capture-pane` shows the
+    executed command persisting in the message row).
+32b. Electron in CI: the packaged `chrome-sandbox` is not root-owned, so it
+    aborts with "The SUID sandbox helper binary was found, but is not configured
+    correctly". `sudo chown root:root node_modules/electron/dist/chrome-sandbox &&
+    sudo chmod 4755` is the fix; disabling the sandbox is the other option.
+32c. Chromium's text boost is size-dependent: the same glyph is 99.8% of its
+    outline at 52 px and 112% at 16 px (dpr 1, e.g. a GitHub macOS runner), even
+    at 8x supersampling. A gate on glyph weight has to pin the rasterisation
+    size, or it is measuring the display.
+
 ## Config, probes and messages
 
 28. A second engine spawned into Electron right after a SIGKILLed one exited on

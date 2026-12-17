@@ -235,16 +235,24 @@
        * comparison measures the pipeline (tiles, UVs, blending) and not the
        * rasteriser's choice of coverage. Returns RGBA, top-down.
        */
-      referenceCell({ text, w, h, x, y, fg, bg, face }) {
+      referenceCell({ text, w, h, x, y, fg, bg, face, size }) {
         const atlas = renderer.atlasFor(face || 'regular');
         const ss = atlas.ss;
+        // `size` pins the device-pixel font size: the ink a rasteriser deposits
+        // depends on it (Chromium's boost is stronger at small sizes), so a gate
+        // that must hold on any machine has to fix it rather than use the
+        // window's dpr-derived size.
+        const px = size || atlas.fontPx;
+        const face_ = face || 'regular';
+        const prefix = face_ === 'italic' ? 'italic ' : face_ === 'bold' ? 'bold ' : '';
+        const font = `${prefix}${px * ss}px "${FONT_FAMILY}"`;
         let canvas = document.createElement('canvas');
         canvas.width = w * ss;
         canvas.height = h * ss;
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = bg;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.font = atlas.bigFont;
+        ctx.font = font;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
         ctx.fillStyle = fg;

@@ -40,9 +40,12 @@ module.exports = ({
       await press(':');
       await type('set number');
       await press('Enter');
-      const frame = await waitFor((f) => f.gridMode !== 'cmdline_normal', 'normal mode');
+      // Wait for the row content, not the mode: between them Neovim redraws the
+      // row as just the prompt, and a wait on the mode matches that frame
+      // (measured: 1 in 3 runs caught it).
+      const frame = await waitFor((f) => lastRow(f) === ':set number',
+        'the executed command in the message row');
       eq(frame.gridMode, 'normal');
-      eq(lastRow(frame), ':set number', 'the last row keeps the command');
       // It ran: line numbers are now drawn.
       ok(frame.grid[0].trim().startsWith('1'), `numbers are on: ${frame.grid[0]}`);
     });

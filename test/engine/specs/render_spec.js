@@ -64,13 +64,15 @@ module.exports = ({
       // on black, that lands the deposited ink within 5% of the font's own
       // outline area. Chromium's 1x canvas text is 133.6% of it, which is what
       // made phedit's text heavier than a terminal's (docs/native-parity.md).
-      const size = await js('window.__textRenderer.fontPx');
+      // Pinned: at 16 px (a dpr-1 machine) Chromium's boost is stronger and the
+      // ratio is 112%, so the gate would be measuring the display, not the glyph.
+      const size = 32;
       const mass = await js(`(() => {
         const out = {};
         for (const glyph of ['o', 'a', 'H']) {
           const ref = window.__phedit.referenceCell({
             text: glyph, w: 100, h: 100, x: 20, y: 80,
-            fg: '#ffffff', bg: '#000000', face: 'regular',
+            fg: '#ffffff', bg: '#000000', face: 'regular', size: 32,
           });
           let sum = 0;
           for (let i = 0; i < ref.data.length; i += 4) sum += ref.data[i] / 255;
@@ -138,6 +140,9 @@ module.exports = ({
       for (const [ch, tile] of Object.entries(tiles.tiles)) {
         ok(tile.w >= 1 && tile.h >= 1, `${ch} tile is at least one pixel: ${JSON.stringify(tile)}`);
         ok(tile.w <= tiles.size && tile.h <= tiles.size, `${ch} fits the atlas`);
+        // At a small font a stem can fill the whole cell (8 px wide at 16 px),
+        // so "narrower than the cell" is a <=, not a <.
+        ok(tile.w <= tiles.cellW, `${ch} tile is not wider than a cell: ${tile.w} <= ${tiles.cellW}`);
       }
       // Tiles are ink boxes, not cells: a narrow glyph must be narrower than the
       // cell it is drawn in (Monofur's stems have flares, so this is a cell
