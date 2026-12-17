@@ -197,3 +197,8 @@ add a spec are in [docs/testing.md](docs/testing.md).
   `main.js` and `index.html`, so the window does not flash white on launch).
 - Typeface: drop a TTF into `fonts/`, then update the `@font-face` in
   `index.html` and `FONT_FAMILY` in `renderer.js`.
+
+## Licence
+
+Proprietary, all rights reserved. Copyright (c) 2026 George Treacy; see
+[LICENSE](LICENSE). The bundled fonts remain under the SIL Open Font License.
