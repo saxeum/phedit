@@ -13,15 +13,17 @@
 // Tier 2: the pixel and golden tests need a stable compositor, so they run only
 // with PIXEL_TEST=1 (see docs/testing.md). The structural tests always run.
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const PIXELS = Boolean(process.env.PIXEL_TEST);
 const UPDATE = process.env.PHEDIT_GOLDEN === 'update';
 const GOLDEN_DIR = path.join(__dirname, '..', '..', 'render', 'golden');
+const ROOT = path.join(__dirname, '..', '..');
 
 module.exports = ({
-  describe, it, beforeEach, press, js, expect, snapshot, win, ok, eq,
+  describe, it, pending, beforeEach, press, js, expect, snapshot, win, ok, eq,
 }) => {
   // This spec runs without NVIM: the line renderer is the built-in editor's
   // path now. Seed it directly instead of through the engine.
@@ -43,6 +45,48 @@ module.exports = ({
   const pixelIt = PIXELS
     ? it
     : (name) => it.skip(name, 'set PIXEL_TEST=1 (tier 2: pinned compositor)');
+
+  // Native rasterisers (CoreText in Ghostty, FreeType) draw the font's own
+  // outline coverage. Chromium's canvas text draws about a third more ink, which
+  // is the whole of the weight difference against a terminal at the same size
+  // (docs/native-parity.md). The gap is recorded as a pending so it cannot rot.
+  describe('render: native parity', () => {
+    const AREAS = JSON.parse(fs.readFileSync(path.join(ROOT, 'render', 'glyph-area.json'), 'utf8'));
+
+    it('records the outline areas of the font it ships', () => {
+      const file = fs.readFileSync(path.join(ROOT, '..', AREAS.font));
+      eq(crypto.createHash('md5').update(file).digest('hex'), AREAS.md5,
+        'glyph-area.json was measured from this font file; regenerate it if the font changed');
+    });
+
+    pending('draws glyph ink at the outline area, not 1.33x of it', async () => {
+      const size = 52;
+      const mass = await js(`(async () => {
+        await document.fonts.load('${size}px "Monofur NFM"');
+        await document.fonts.ready;
+        const out = {};
+        for (const glyph of ['o', 'a', 'H']) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 100; canvas.height = 100;
+          const ctx = canvas.getContext('2d');
+          ctx.font = '${size}px "Monofur NFM"';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(glyph, 20, 80);
+          const px = ctx.getImageData(0, 0, 100, 100).data;
+          let sum = 0;
+          for (let i = 3; i < px.length; i += 4) sum += px[i] / 255;
+          out[glyph] = sum;
+        }
+        return out;
+      })()`);
+      for (const [glyph, ink] of Object.entries(mass)) {
+        const ratio = ink / (AREAS.glyphs[glyph] * size * size);
+        ok(Math.abs(ratio - 1) < 0.05,
+          `${glyph}: ${ink.toFixed(1)} px^2 = ${(100 * ratio).toFixed(1)}% of the outline area`);
+      }
+    });
+  });
 
   describe('render: atlas', () => {
     it('caches four quarter-pixel phases per glyph', async () => {

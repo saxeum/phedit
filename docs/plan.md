@@ -36,6 +36,7 @@ Status: `done` / `active` / `next` / `later`.
 | Grid phase 6 | `PHEDIT_UI` removed (nvim is always the grid), `ext_cmdline`/`ext_messages` and the `nvim:ui` channel deleted, `nvim:set-cursor` deleted, `render_spec` on the built-in editor, `perf_spec` re-pointed at the grid | The instrumented "echo" metric silently changed meaning: in grid mode a key resolves on the first patch that bumps the revision, which in a terminal can be the prompt redraw. Terminal echo is now measured by watching the terminal caret: p50 18.7 ms, which is Neovim's `REFRESH_DELAY` plus the pty |
 | Grid phase 4 | Mouse via `nvim_input_mouse` (press/drag/release/wheel), `grid_scroll`, `grid_mouse_spec` | A drag needs its events paced: three mouse requests in one tick do not select. `zz`/wheel work through `grid_scroll`, so the "needs `win_viewport`" assumption was wrong except for smooth scrolling |
 | Latency investigation | Real echo measurement (one key in flight, split into engine->page and draw) plus paint-on-arrival | `:terminal` echo was not a phedit problem: Neovim throttles terminal *buffer* updates with `REFRESH_DELAY 10` (`src/nvim/terminal.c`), so the TUI pays it too. What *was* ours: drawing waited for the next animation frame, costing up to 16 ms. Painting on arrival took buffer echo from 5.6 to 1.8 ms p50 and terminal echo from 12.6 to 5.9 ms |
+| Native parity measurement | Compared a screenshot of the same README in phedit and in `nvim` in Ghostty, then reproduced phedit's half from its own framebuffer to validate the method: geometry, leading, margins, colours, and the ink area of glyphs against the font outlines ([native-parity.md](native-parity.md)) | Leading was 1.45 em where the font asks for 1.00 em (23 rows against 36 in the same window), margins cost 7 columns and 1.5 rows, and the glyphs carry 35% more ink. The last one is Chromium's canvas text, measured at 133% of the outline area against FreeType's 97%; no Chromium switch changes it, so canvas equality and native equality are different goals |
 | Flake hunt | Six clean full runs after fixing the mechanism, not the symptom | Failures that only appeared under the full suite were input leaking into the *next* test's engine: every push is now gated on the engine generation (not just the exit), and `clear()` drains renderer-to-main IPC with a ping round trip before and after the restart. Page-error capture was added, because an exception inside a keydown handler drops the key and looks like "the engine ignored it". The oracle retry policy was validated by mutation (re-introducing the `new_last` delete count fails both attempts) |
 Bugs fixed so far: non-hermetic isolation, the `cmdline_hide` crash,
 `<C-<lt>>` notation, the `editortest` race and swallowed page errors, missing
@@ -52,7 +53,7 @@ npm test                       # lint + unit + rpc + engine
   lint         63 files                                          PASS
   test/unit    67 tests   ~100 ms    no Electron, no nvim        PASS
   test/rpc     34 tests    ~4 s      real nvim, no Electron      PASS
-  test/engine  22 files   144 pass, 0 pending, 9 tier-gated      PASS
+  test/engine  22 files   145 pass, 1 pending, 9 tier-gated      PASS
 npm run test:render  (PIXEL_TEST=1)   8 + 5 assertions, 2 goldens, 1 pending   PASS
 npm run test:perf    (PERF_TEST=1)    echo p50 1.8 ms / p95 2.9 ms PASS
 npm run test:editor                   13 checks                 PASS
@@ -190,25 +191,27 @@ documented in the module so the next person does not rediscover it.
 
 ## Next three tasks
 
-1. **Plugin surfaces** (customisation item 3). `ext_popupmenu` first, then
-   `ext_multigrid` for floats and splits - that is what `telescope`,
-   `fzf-lua`, `noice`, LSP floats and `vim.ui.select` need. Acceptance: a
-   fixture completion menu and a floating window render with correct colours
-   and geometry, asserted from cells.
+1. **Native layout parity** ([native-parity.md](native-parity.md) findings 1-3).
+   Line height from the font metrics (`ascent + descent`, 1.0 em) instead of
+   `LINE_HEIGHT_EM = 1.45`; margins in cells and defaulting to 0; a native title
+   bar with the buffer name, which also removes the reason for the 2.2 em top
+   margin. Acceptance: at `1505x1912` the grid is 58x36 like the reference, the
+   same README wraps on the same words, and `win.getTitle()` names the file.
 
-2. **Startup measurement** ([customization.md](customization.md) item 2).
-   Drop `-u NONE` on request (`PHEDIT_NVIM_ARGS` or a settings file), keep the
-   UI-first attach, time out startup with a visible fallback, and measure config
-   startup separately from keystroke latency (a plugin-heavy config is the user's
-   choice, but it must not look like phedit being slow). Acceptance: a fixture
-   `init.lua` with options, a mapping and a colorscheme renders correctly; a
-   config that sleeps 10 s still starts, and says why it fell back.
+2. **Glyph weight** (finding 4). 2x supersampled atlas tiles first (133% -> 115%
+   of the outline area), then decide on an exact-coverage rasteriser. The
+   `pending` in `render_spec` is the gate; keystroke latency must not move.
+   Acceptance: ink within 5% of the outline area, canvas equality still 0.
 
 3. **Plugin surfaces** ([customization.md](customization.md) item 3).
    `ext_popupmenu` for completion, then `ext_multigrid` for floats and splits
    (`telescope`, `fzf-lua`, `noice`, LSP floats, `vim.ui.select`). Acceptance: a
    fixture completion menu and a floating window render with correct colours and
    geometry, asserted from cells.
+
+Startup measurement ([customization.md](customization.md) item 2) follows: time a
+config's startup separately from keystroke latency, so a plugin-heavy config does
+not look like phedit being slow.
 
 Known debt after that, in order: the attributed-cell pixel pending (phase 3
 found it; ~6% of channels differ while regular text is at 0), the `hl`/`hlId`

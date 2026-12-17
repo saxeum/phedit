@@ -1,0 +1,15 @@
+{
+  "_comment": "Outline ink area of each glyph in em^2, from fontTools AreaPen. A rasteriser that draws true coverage lands here; Chromium's canvas text draws about 1.33x of it at any size (docs/native-parity.md). Regenerate with tools/measure-glyphs.py if the font file changes.",
+  "font": "fonts/MonofurNerdFontMono-Regular.ttf",
+  "md5": "e616e74702321235f00c0c7c85c608e1",
+  "upm": 2400,
+  "glyphs": {
+    "o": 0.073828,
+    "a": 0.092111,
+    "c": 0.064574,
+    "e": 0.087681,
+    "n": 0.066576,
+    "M": 0.120612,
+    "H": 0.091146
+  }
+}

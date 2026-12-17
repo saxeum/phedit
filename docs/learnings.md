@@ -178,6 +178,28 @@ before touching the engine, the renderer or the test harness.
     navigator" was our launch arguments, and the fix was one flag, not a plugin
     of our own. Check the reference nvim's *arguments* before its behaviour.
 
+## Rendering against a native terminal
+
+29. Chromium's canvas text draws about **1.33x the outline area** of a glyph, at
+    every size: Skia boosts the coverage mask. Measured against fontTools'
+    AreaPen for `o`, `a` and `H` at 52 px: canvas 133.6/131.1/130.7%,
+    FreeType 96.8/96.9/99.9% ([native-parity.md](native-parity.md)). No Chromium
+    switch changes it (`--disable-lcd-text`, `--font-render-hinting=none`,
+    `--force-color-profile=srgb`, `--disable-font-subpixel-positioning`), a gamma
+    curve cannot undo it (74% of the ink is already at 1.0), and 2x supersampling
+    only recovers to 115%. So "the framebuffer equals Chromium's rasterisation"
+    is a pipeline regression test, not a fidelity claim: the terminal in the next
+    window is drawing the outline, and we are drawing a third more ink.
+29b. Geometry is worth more than weight. The same window (1505x1912 device px at
+    52 px Monofur, cell 26) holds 23 rows and 50 columns in phedit against 36 and
+    58 in Ghostty, because `LINE_HEIGHT_EM = 1.45` against the font's own 1.002 em
+    and 1.75 em margins. Fixing two constants and one `titleBarStyle` changes more
+    of the screen than any rasteriser work.
+29c. Measure the reference's *arguments*, then its pixels. The 22 px font size in
+    Ghostty and the 52 px in phedit turned out to be the same em; comparing the
+    screenshots without first solving `cellW = 0.5 em`, `x-height = 0.4375 em`
+    (from `hhea` and `OS/2`) made a size difference look like a rendering one.
+
 ## Config, probes and messages
 
 28. A second engine spawned into Electron right after a SIGKILLed one exited on

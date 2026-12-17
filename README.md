@@ -171,6 +171,9 @@ appear as monochrome silhouettes from the fallback font).
 | `docs/learnings.md` | every hard-won protocol, latency and test lesson, in one place |
 | `docs/grid-ui.md` | the grid UI: phases, protocol, findings (`PHEDIT_UI=grid`) |
 | `docs/customization.md` | user config, plugins and the keybinding policy |
+| `docs/native-parity.md` | measured phedit vs `nvim` in Ghostty: leading, margins, glyph weight |
+| `test/render/glyph-area.json` | outline ink area per glyph, the native reference for weight |
+| `tools/measure-glyphs.py` | regenerates that file from the bundled TTF (needs fontTools) |
 | `docs/*.png` | screenshots of real Neovim: the acceptance reference |
 
 Dev knobs: `DEBUG=1 npm start` forwards renderer console output and prints font
