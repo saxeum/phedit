@@ -118,6 +118,16 @@ before touching the engine, the renderer or the test harness.
     space typed on a shell prompt is invisible. Assert on visible content
     (`:set`), or observe something else that moves (the terminal caret).
 
+## One atlas per face
+
+26c. Each face (regular/bold/italic) has its **own atlas texture**, so a frame
+    cannot bind one texture and draw every quad: UVs into the italic atlas
+    sampled the regular one, and italic comments rendered as garbage glyphs.
+    Draw one pass per face, binding that face's texture. The fingerprint is
+    visible in pixels (max diff 255 on 100% of channels) and structural (glyphs
+    landed in the regular batch even though their highlight was italic); the
+    test now asserts the per-face batch counts.
+
 ## Constants and layout
 
 26a. `src/constants.js` exports an explicit `api` object. Adding a constant to

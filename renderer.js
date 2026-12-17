@@ -164,6 +164,23 @@
       instances() {
         renderer.invalidate();
         renderer.render();
+        if (renderer.gridMode) {
+          // Grid mode draws one pass per face; each pass must be non-empty only
+          // for the faces actually on screen. A glyph drawn into the wrong pass
+          // samples the wrong atlas (the italic-comment bug).
+          const faces = {};
+          for (const [face, batch] of renderer.batches) faces[face] = batch.count;
+          return {
+            grid: true,
+            faces,
+            atlasSize: renderer.atlas.size,
+            cellW: renderer.cellW,
+            lineH: renderer.lineH,
+            dpr: renderer.dpr,
+            marginX: renderer.layout.marginX,
+            marginY: renderer.layout.marginY,
+          };
+        }
         const count = renderer.instanceCount;
         return {
           count,

@@ -118,6 +118,11 @@
       // One atlas per face (regular/bold/italic) per font size. `this.atlas` is
       // the regular one: it defines the metrics every face is drawn against.
       this.atlases = new Map();
+      // Grid mode draws one pass per face, because each face has its own atlas
+      // texture: a quad's UVs are meaningless against another atlas. (Binding
+      // one texture for the whole frame is what garbled italic comments - the
+      // tiles were sampled from the regular atlas.)
+      this.batches = new Map();
       this.layout = null;
       this.dirty = true;
 
@@ -527,6 +532,61 @@
       return codePointAt(spanOf(this), seg, cells);
     }
 
+    /** The draw batch for a face: instances sharing one atlas texture. */
+    gridBatch(face) {
+      let batch = this.batches.get(face);
+      if (!batch) {
+        batch = { data: new Float32Array(1024 * FLOATS_PER_INSTANCE), count: 0 };
+        this.batches.set(face, batch);
+      }
+      return batch;
+    }
+
+    _resetBatches() {
+      for (const batch of this.batches.values()) batch.count = 0;
+    }
+
+    _growBatch(batch, needed) {
+      if (needed * FLOATS_PER_INSTANCE <= batch.data.length) return;
+      const next = new Float32Array(Math.max(needed, batch.data.length / FLOATS_PER_INSTANCE) * 2 * FLOATS_PER_INSTANCE);
+      next.set(batch.data.subarray(0, batch.count * FLOATS_PER_INSTANCE));
+      batch.data = next;
+    }
+
+    _pushBatchGlyph(batch, x, y, g, color) {
+      this._growBatch(batch, batch.count + 1);
+      const d = batch.data;
+      let i = batch.count * FLOATS_PER_INSTANCE;
+      d[i++] = x + g.x0;
+      d[i++] = y + g.y0;
+      d[i++] = g.w;
+      d[i++] = g.h;
+      d[i++] = g.u0; d[i++] = g.v0; d[i++] = g.u1; d[i++] = g.v1;
+      d[i++] = color[0]; d[i++] = color[1]; d[i++] = color[2]; d[i++] = color[3];
+      batch.count++;
+    }
+
+    _pushBatchRect(batch, x, y, w, h, color) {
+      this._growBatch(batch, batch.count + 1);
+      const d = batch.data;
+      const u = this.atlas.whiteUV;
+      let i = batch.count * FLOATS_PER_INSTANCE;
+      d[i++] = x; d[i++] = y; d[i++] = w; d[i++] = h;
+      d[i++] = u; d[i++] = u; d[i++] = u; d[i++] = u;
+      d[i++] = color[0]; d[i++] = color[1]; d[i++] = color[2]; d[i++] = color[3];
+      batch.count++;
+    }
+
+    /** Grid glyph: the face's atlas, into that face's batch. */
+    _drawBatchChar(char, penX, baseline, color, face) {
+      if (char === ' ') return;
+      let origin = Math.floor(penX);
+      let sub = Math.round((penX - origin) * 4);
+      if (sub === 4) { sub = 0; origin += 1; }
+      const g = this.atlasFor(face).get(char, sub);
+      if (g) this._pushBatchGlyph(this.gridBatch(face), origin, baseline, g, color);
+    }
+
     /** One glyph at an exact pen position, placed by quarter-pixel phase. */
     _drawChar(ch, penX, baseline, color, atlas = this.atlas) {
       if (ch === ' ') return;
@@ -590,14 +650,16 @@
 
       const cols = Math.min(L.cols, grid.width);
       const rows = Math.min(L.rows, grid.height);
-      let maxInstances = cols * rows * 2 + 64;
+      // One quad per cell at most, plus backgrounds/underlines and the caret.
+      const maxPerBatch = cols * rows * 3 + 64;
+      this._resetBatches();
+      const rects = this.gridBatch('regular');
+      // One allocation for the largest batch; each pass uploads only its own.
       gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
-      if (this.instanceCapacity < maxInstances) {
-        this.instanceCapacity = maxInstances;
-        this.instanceData = new Float32Array(maxInstances * FLOATS_PER_INSTANCE);
-        gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
+      if (this.instanceCapacity < maxPerBatch) {
+        this.instanceCapacity = maxPerBatch;
+        gl.bufferData(gl.ARRAY_BUFFER, maxPerBatch * FLOATS_PER_INSTANCE * 4, gl.DYNAMIC_DRAW);
       }
-      this.instanceCount = 0;
 
       const yOf = (row) => L.firstBaseline + row * L.lineH;
       const xOf = (col) => L.marginX + col * L.cellW;
@@ -612,13 +674,13 @@
           const bg = attrs.bg >= 0 ? attrs.bg : normalBg;
 
           if (bg !== normalBg) {
-            this._pushRect(Math.round(xOf(col)), Math.round(baseline - L.baselineOffset),
+            this._pushBatchRect(rects, Math.round(xOf(col)), Math.round(baseline - L.baselineOffset),
               Math.round(this.cellW), Math.round(this.lineH), rgb(bg));
           }
 
           const fg = attrs.fg >= 0 ? attrs.fg : normalFg;
           if (cell.text && cell.text !== ' ') {
-            this._drawChar(cell.text, xOf(col), baseline, rgb(fg), this.atlasFor(this._faceOf(attrs)));
+            this._drawBatchChar(cell.text, xOf(col), baseline, rgb(fg), this._faceOf(attrs));
           }
           if (attrs.underline) {
             // `special` colours an underline/undercurl when Neovim sets it.
@@ -627,13 +689,13 @@
             const x = Math.round(xOf(col));
             const w = Math.max(1, Math.round(this.cellW));
             const y = Math.round(baseline + 1);
-            this._pushRect(x, y, w, h, rgb(line));
+            this._pushBatchRect(rects, x, y, w, h, rgb(line));
             // underdouble: a second line one pixel lower.
-            if (attrs.underdouble) this._pushRect(x, y + h, w, h, rgb(line));
+            if (attrs.underdouble) this._pushBatchRect(rects, x, y + h, w, h, rgb(line));
             // underdotted: a dashed line.
             if (attrs.underdotted) {
               for (let dx = 0; dx < w; dx += Math.max(2, Math.round(this.dpr * 2))) {
-                this._pushRect(x + dx, y, Math.max(1, Math.round(this.dpr)), h, rgb(line));
+                this._pushBatchRect(rects, x + dx, y, Math.max(1, Math.round(this.dpr)), h, rgb(line));
               }
             }
           }
@@ -656,14 +718,18 @@
 
         if (style.shape === 'vertical') {
           const pct = style.percentage || 25;
-          this._pushRect(Math.round(penX), top, Math.max(1, Math.round(this.cellW * pct / 100)), barH, colour);
+          this._pushBatchRect(rects, Math.round(penX), top,
+            Math.max(1, Math.round(this.cellW * pct / 100)), barH, colour);
         } else if (style.shape === 'horizontal') {
           const pct = style.percentage || 20;
           const h = Math.max(1, Math.round(this.lineH * pct / 100));
-          this._pushRect(Math.round(penX), Math.round(top + barH - h), Math.round(this.cellW), h, colour);
+          this._pushBatchRect(rects, Math.round(penX), Math.round(top + barH - h),
+            Math.round(this.cellW), h, colour);
         } else {
-          this._pushRect(Math.round(penX), top, Math.round(this.cellW), barH, colour);
-          if (cell.text && cell.text !== ' ') this._drawChar(cell.text, penX, baseline, fg);
+          this._pushBatchRect(rects, Math.round(penX), top, Math.round(this.cellW), barH, colour);
+          if (cell.text && cell.text !== ' ') {
+            this._drawBatchChar(cell.text, penX, baseline, fg, this._faceOf(cellAttrs));
+          }
         }
       }
 
@@ -687,20 +753,24 @@
       this.perf.render.push(performance.now() - frameStart);
       if (this.perf.render.length > 2000) this.perf.render.shift();
 
-      if (this.instanceCount > 0) {
-        gl.useProgram(this.program);
-        gl.bindVertexArray(this.vao);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, atlas.texture);
-        gl.uniform1i(this.uAtlas, 0);
-        gl.uniform2f(this.uViewport, width, height);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.instanceData, 0,
-          this.instanceCount * FLOATS_PER_INSTANCE);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.instanceCount);
-        gl.bindVertexArray(null);
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(this.uAtlas, 0);
+      gl.uniform2f(this.uViewport, width, height);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
+
+      for (const [face, batch] of this.batches) {
+        if (!batch.count) continue;
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, batch.data, 0, batch.count * FLOATS_PER_INSTANCE);
+        // Each face's tiles live in its own texture; binding it per pass is the
+        // whole point.
+        gl.bindTexture(gl.TEXTURE_2D, this.atlasFor(face).texture);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, batch.count);
       }
+      gl.bindVertexArray(null);
     }
 
     render() {

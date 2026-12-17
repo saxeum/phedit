@@ -532,6 +532,17 @@ Also done:
   and the `nvim:ui`/`nvim:set-cursor` channels are gone.
 * `npm run nvim` is now the grid UI (the `nvim:grid` alias was removed).
 
+**Bold/italic rendered as garbage (reported from a screenshot):** `_renderGrid`
+built one instance buffer and bound **one** texture - the regular atlas - for the
+whole frame, while bold/italic glyphs carried UVs into *their own* atlases. Every
+italic comment (the theme makes Comment italic) was therefore sampling the
+regular atlas at foreign coordinates. Fixed by drawing one pass per face, each
+with its own texture; a JavaScript file's comments are now italic and readable.
+`theme_spec` pins it structurally (`__phedit.instances()` reports per-face batch
+counts; the italic pass must be non-empty for italic text), and the
+`grid_colour_spec` pixel comparison - which used to differ on 100% of channels -
+is now a real test rather than a pending.
+
 **A bug the pixel checks caught (after phase 6):** `GridSource.reset()` created a
 fresh `ui-events` state on every engine restart, dropping the highlight table and
 mode info. A new engine sends those once at startup, and the patches can be
