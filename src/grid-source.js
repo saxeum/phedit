@@ -68,6 +68,9 @@
       this.state.highlights = prev.highlights;
       this.state.modeInfo = prev.modeInfo;
       this.state.cursorStyleEnabled = prev.cursorStyleEnabled;
+      // Same reasoning for the window title: it arrives once, with the startup
+      // patch, which can land before this reset.
+      this.state.title = prev.title;
       this.gridCols = 0;
       this.gridRows = 0;
       this.text.applyUi({ cmdline: null, message: null, showcmd: '' });

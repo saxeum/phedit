@@ -230,13 +230,27 @@ module.exports = ({
       })()`);
 
       const s = stats((await read()).render);
+      // A frame costs cells, and the grid size follows the font's line height:
+      // record the cell count and gate the cost per 1000 cells as well as the
+      // absolute number, so a geometry change is not mistaken for a slowdown.
+      const cells = await js(`(() => {
+        const L = window.__textRenderer.layout;
+        return L.cols * L.rows;
+      })()`);
+      const per1k = s.mean * 1000 / cells;
       ok(s.n >= 50, `measured ${s.n} frames`);
       console.log(`     frame: n=${s.n} mean=${s.mean.toFixed(2)} p95=${s.p95.toFixed(2)} `
-        + `max=${s.max.toFixed(2)} ms`);
+        + `max=${s.max.toFixed(2)} ms over ${cells} cells `
+        + `(${per1k.toFixed(3)} ms per 1000)`);
       ok(s.mean < FRAME_MS / 2, `mean frame ${s.mean.toFixed(2)} ms is under half a frame`);
 
-      if (UPDATE) mergeBaseline({ frameMean: Number(s.mean.toFixed(3)) });
-      else within('frame mean', s.mean, baseline().frameMean, 2);
+      if (UPDATE) {
+        mergeBaseline({ frameMean: Number(s.mean.toFixed(3)), cells,
+          framePer1k: Number(per1k.toFixed(3)) });
+      } else {
+        within('frame mean', s.mean, baseline().frameMean, 2);
+        within('frame mean per 1000 cells', per1k, baseline().framePer1k, 0.25);
+      }
     });
 
     perfIt('samples are bounded', async () => {

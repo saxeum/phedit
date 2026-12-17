@@ -20,14 +20,19 @@
   const BG_COLOR = [BG[0], BG[1], BG[2], 1.0];
 
   const BASE_FONT_PX = 16;   // CSS px at zoom 1
+  // The built-in editor is a text box, so it gets roomier leading than the font.
+  // The grid is a terminal: it must use the font's own line height, or rows do
+  // not line up with a native terminal (docs/native-parity.md).
   const LINE_HEIGHT_EM = 1.45;
+  const GRID_LEADING = 1;    // multiplier on (ascent + descent), 1.002 em here
+  // Grid margins are in cells and default to zero: Neovim draws its own filler,
+  // statusline and cmdline to the edges, and every cell of padding costs a
+  // column of text. The editor keeps ems, because it has no chrome of its own.
+  const GRID_MARGIN_X_CELLS = 0;
+  const GRID_MARGIN_Y_CELLS = 0;
   const MARGIN_X_EM = 1.75;
   // Top margin: keeps text clear of the hidden-inset title bar.
   const MARGIN_Y_EM = 2.2;
-  // Grid mode: the bottom margin only needs to be a visual stop, because the
-  // last grid row is Neovim's command line. A symmetric margin there leaves a
-  // band of empty pixels under the command line.
-  const GRID_MARGIN_BOTTOM_EM = 0.5;
   const ATLAS_SIZE = 2048;
   const CARET_BLINK_MS = 530;
   const TAB_SPACES = 4;
@@ -38,7 +43,8 @@
     && new URLSearchParams(location.search).has('debug');
   const api = { FONT_FAMILY, BG, FG, PLACEHOLDER_COLOR,
     BG_COLOR, BASE_FONT_PX,
-    LINE_HEIGHT_EM, MARGIN_X_EM, MARGIN_Y_EM, GRID_MARGIN_BOTTOM_EM, ATLAS_SIZE,
+    LINE_HEIGHT_EM, GRID_LEADING, GRID_MARGIN_X_CELLS, GRID_MARGIN_Y_CELLS,
+    MARGIN_X_EM, MARGIN_Y_EM, ATLAS_SIZE,
     CARET_BLINK_MS, TAB_SPACES, PLACEHOLDER, DEBUG };
   if (IS_NODE) module.exports = api;
   else (window.Phedit = window.Phedit || {}).constants = api;

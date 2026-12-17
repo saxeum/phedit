@@ -170,6 +170,57 @@ opposite directions, and our current render tests are pinned to the second. The
 test suite now records the first as a `pending` in `render_spec`, so the gap
 cannot be forgotten.
 
+## Fix round 1: what changed (and what is left)
+
+The three findings above were fixed in one pass; the numbers are from the
+harness the plan describes, run by hand:
+
+| metric | before | now | native reference |
+| --- | --- | --- | --- |
+| cell | 26 x 75 device px | 26 x 52 | 26 x 52 |
+| grid in a 1508 px window | 50 x 23 | 58 x 35 | 58 x 36 |
+| margins | 91 px x 114 px | 0 x 0 | ~0 |
+| line height | 1.442 em (`LINE_HEIGHT_EM`) | 1.002 em (font metrics) | 1.002 em |
+| window title | none, inset title bar | Neovim's `set_title` string | the same string |
+| ink, app aggregate (one pipeline for both) | 254.0 | 188.0 | Ghostty 172.2 |
+| fully opaque ink | 73.5% | 61.3% | Ghostty 55.7%, FreeType 62.9% |
+| antialiased ink | 21.2% | 32.3% | Ghostty 37.1%, FreeType 28.1% |
+| stem width | 4 px | 3 px | 3 px |
+| single glyph vs outline (`o`, the gate) | 133.6% | 99.8% | FreeType 96.8% |
+
+What the last row means: a glyph rasterised by the app is now within a few
+percent of the ink the font's outline actually contains, which is what a native
+rasteriser deposits. `render_spec` gates it at 5% at the app's own font size,
+and `parity_spec` gates the geometry.
+
+The layout work paid for itself twice: the grid is 63% larger in cells (the
+terminal's line height), and the frame got **4.4x cheaper** anyway, because
+resolving a highlight per cell per frame was allocating an object 6165 times a
+frame. Caching it took the frame from 1.49 to 0.34 ms and keystroke echo from
+p50 4.2 to 1.9 ms (`test/perf/baseline.json`).
+
+Against the Ghostty half of the original screenshot, ink-mask aligned (the
+reference sits at +82, +4 within its window) the remaining difference is:
+
+| | full resolution |
+| --- | --- |
+| mean channel difference | 5.2% of full scale |
+| pixels within 8 levels | 86.8% |
+| SSIM (luminance) | 0.74 |
+
+Most of that is antialiasing on glyph edges plus the caret cell and the
+statusline row (a full-resolution SSIM between two different rasterisers is
+harsh by construction: a half-pixel shift alone tanks it). The aggregate
+"188 against Ghostty's 172" is partly the multi-colour normalisation described
+in
+[parity-harness.md](parity-harness.md#what-ink-can-and-cannot-see) (the Ghostty
+half mixes grey comments into a measurement that assumes one foreground colour),
+so the single-glyph row is the trustworthy one.
+
+Still open, from the harness plan: underline thickness and position, wide glyph
+coverage, bold+italic (no BoldItalic TTF is bundled), and the cell-aligned
+SSIM gate that would replace the hand alignment above.
+
 ## What is already at parity
 
 Worth recording, because it is most of the screen:

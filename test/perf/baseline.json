@@ -1,6 +1,8 @@
 {
-  "keystrokeP50": 3,
-  "keystrokeP95": 4.4,
-  "keystrokeMean": 2.808,
-  "frameMean": 0.957
+  "keystrokeP50": 2,
+  "keystrokeP95": 4.2,
+  "keystrokeMean": 2.092,
+  "frameMean": 0.333,
+  "cells": 6165,
+  "framePer1k": 0.054
 }

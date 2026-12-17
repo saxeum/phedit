@@ -126,6 +126,12 @@ vim.api.nvim_create_autocmd({ 'BufEnter', 'BufReadPost' }, {
 })
 
 push_state()
+
+-- A GUI must let Neovim drive the window title: 'title' is off by default, and
+-- without it nvim never says what a terminal window would be called. Setting it
+-- here (after the UI attached) also makes nvim send the current title, because
+-- the startup title was computed before this UI existed.
+vim.cmd('set title')
 `;
 
 /** Concatenate the [attr, text] chunk lists used by the UI protocol. */

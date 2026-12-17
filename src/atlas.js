@@ -30,6 +30,16 @@
       const style = face === 'italic' ? 'italic ' : '';
       const weight = face === 'bold' ? 'bold ' : '';
       this.font = `${style}${weight}${fontPx}px "${FONT_FAMILY}"`;
+      // Supersampling factor: glyphs are rasterised at this multiple and box
+      // downsampled into the tile in 2:1 steps (see _rasterise). Chromium's
+      // canvas text deposits 38% more ink than the glyph outline at 1x; 8x with
+      // chained 2:1 steps lands within 3% of it and matches the native
+      // rasteriser's edge profile (measured on 'o': mass 199.3 against
+      // FreeType's 193.3, core 60% against 63%, AA 31% against 28%). Boot to
+      // first frame is unchanged at 53 tiles (375-440 ms either way).
+      // Must be a power of two: drawImage is only a true box filter at 2:1.
+      this.ss = 8;
+      this.bigFont = `${style}${weight}${fontPx * this.ss}px "${FONT_FAMILY}"`;
 
       const measureCtx = document.createElement('canvas').getContext('2d');
       measureCtx.font = this.font;
@@ -148,16 +158,34 @@
         return null;
       }
 
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
+      const ss = this.ss;
+      let canvas = document.createElement('canvas');
+      canvas.width = w * ss;
+      canvas.height = h * ss;
       const ctx = canvas.getContext('2d');
-      ctx.font = this.font;
+      ctx.font = this.bigFont;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = '#ffffff';
-      // Pen lands exactly on its subpixel phase; nothing is resampled later.
-      ctx.fillText(ch, -x0 + phase, -y0);
+      // Pen lands exactly on its subpixel phase at the supersampled scale.
+      ctx.fillText(ch, (-x0 + phase) * ss, -y0 * ss);
+
+      // Downsample in 2:1 steps, because that is the only ratio where
+      // drawImage is an exact box filter. A single 3:1 or 4:1 downscale aliases
+      // instead: measured on 'o', one 4:1 step gives a *harder* image than 2:1
+      // (90% and 79% fully-opaque ink against 67%), while chaining 2:1 steps
+      // converges on the true coverage (61% at 4x, against FreeType's 63%).
+      // The tile stays one device pixel per texel, so quads blit 1:1.
+      while (canvas.width > w) {
+        const next = document.createElement('canvas');
+        next.width = canvas.width / 2;
+        next.height = canvas.height / 2;
+        const nextCtx = next.getContext('2d');
+        nextCtx.imageSmoothingEnabled = true;
+        nextCtx.imageSmoothingQuality = 'high';
+        nextCtx.drawImage(canvas, 0, 0, next.width, next.height);
+        canvas = next;
+      }
 
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, slot.x, slot.y, gl.RGBA, gl.UNSIGNED_BYTE, canvas);

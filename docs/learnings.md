@@ -214,6 +214,35 @@ before touching the engine, the renderer or the test harness.
     screenshots without first solving `cellW = 0.5 em`, `x-height = 0.4375 em`
     (from `hhea` and `OS/2`) made a size difference look like a rendering one.
 
+30. `ctx.drawImage` downscaling is an exact box filter **only at 2:1**. Measured on
+    Monofur 'o' at 52 px: one 4:1 step gives 79% fully-opaque ink (and 90% at
+    3:1), *harder* than 1:1's 73%, because the sampler aliases; chaining 2:1 steps
+    converges on true coverage (67% at 2x, 61% at 4x, 60% at 8x, against
+    FreeType's 63%). So supersample by a power of two and downscale in steps.
+    With that, canvas text goes from 133.6% of the glyph outline to 99.8%, which
+    is where a native rasteriser sits (FreeType 96.8%).
+30b. Renderer metrics depend on the mode, and the mode is known *after*
+    construction (the source is attached later). Setting `renderer.gridMode = ...`
+    by hand left `lineH` at the editor's 1.45 em until the next surface change;
+    a `setGridMode()` that invalidates `fontPx` is what makes the first frame
+    correct. Any property that feeds `_syncSurface` needs the same treatment.
+30c. `'title'` is off by default in Neovim, and the startup title is computed
+    before any UI attaches, so a GUI gets `set_title ""` and nothing else. Running
+    `vim.cmd('set title')` *after* the wiring makes Neovim send the current title
+    ("README.md (~/dir) - Nvim"), which is the exact string a terminal window
+    gets. Mirror it to `document.title` and Electron puts it in the title bar.
+
+30d. `hl.resolve(id)` allocated a fresh object (14 fields plus a flag loop) for
+    **every cell of every frame**. A full grid is ~6000 cells, so a frame spent
+    1.15 ms of its 1.49 ms building identical objects for a handful of ids.
+    Caching per id, invalidated in `define`/`setDefaults`, took the frame to
+    0.34 ms and keystroke echo from p50 4.2 to 1.9 ms. Profile the per-cell path
+    before optimising the GPU: the JSON's allocating accessor was the cost.
+30e. A bigger viewport costs frames, linearly: 4247 cells -> 1.17 ms, 6165 cells
+    -> 1.49 ms (both before the cache), so the perf gate now records the cell
+    count and asserts the cost per 1000 cells. Otherwise a geometry change that
+    renders *correctly* looks like a performance regression.
+
 ## Config, probes and messages
 
 28. A second engine spawned into Electron right after a SIGKILLed one exited on

@@ -29,6 +29,9 @@
       modeIndex: 0,
       modeInfo: [],
       cursorStyleEnabled: false,
+      // Window title as Neovim set it (the string a terminal gets over OSC 0),
+      // so phedit's window can carry the same title a terminal window does.
+      title: '',
       requests: { resize: null },
       flushed: false,
       unknown: new Map(), // name -> count, for forward-compatibility diagnostics
@@ -90,6 +93,12 @@
         state.modeIndex = modeIndex;
         break;
       }
+      case 'set_title':
+        state.title = typeof args[0] === 'string' ? args[0] : '';
+        break;
+      case 'set_icon':
+        // Only windowing systems that separate icon from title need this.
+        break;
       case 'flush':
         state.flushed = true;
         break;

@@ -222,13 +222,16 @@ function registerNvimIpc() {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1100,
-    height: 760,
+    width: windowSize().w,
+    height: windowSize().h,
     minWidth: 360,
     minHeight: 240,
     backgroundColor: '#24283b',
     show: false,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    // A native title bar: it carries the document name (like a terminal title)
+    // and it is what lets the grid start at the top-left corner of the content
+    // with no margin, which is what parity with a terminal needs.
+    titleBarStyle: 'default',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -237,6 +240,21 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
+
+  // PHEDIT_WINDOW=WxH pins the *content* size in CSS pixels, so a parity run can
+  // ask for exactly cols x rows cells (docs/parity-harness.md).
+  function windowSize() {
+    const m = /^(\d+)x(\d+)$/.exec(process.env.PHEDIT_WINDOW || '');
+    if (!m) return { w: 1100, h: 760 };
+    return { w: Math.max(200, Number(m[1])), h: Math.max(120, Number(m[2])) };
+  }
+
+  // W/H above are the window frame; a parity run pins the *content* size, which
+  // is what the grid is computed from (the title bar is outside it).
+  if (process.env.PHEDIT_WINDOW) {
+    const { w, h } = windowSize();
+    win.setContentSize(w, h);
+  }
 
   if (process.env.DEBUG) {
     win.webContents.on('console-message', (event) => {

@@ -159,19 +159,12 @@ module.exports = ({
           const h = Math.round(r.lineH);
           const px = window.__phedit.pixels(x0, r.canvas.height - (top + h), w, h);
 
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
           const hex = (v) => '#' + (v >= 0 ? v : 0).toString(16).padStart(6, '0');
-          ctx.fillStyle = hex(attrs.bg);
-          ctx.fillRect(0, 0, w, h);
-          ctx.font = (attrs.bold ? 'bold ' : attrs.italic ? 'italic ' : '') + r.fontPx + 'px "Monofur NFM"';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'alphabetic';
-          ctx.fillStyle = hex(attrs.fg);
-          ctx.fillText(cell.text, penX - x0, baseline - top);
-          const ref = ctx.getImageData(0, 0, w, h).data;
+          const face = attrs.bold ? 'bold' : attrs.italic ? 'italic' : 'regular';
+          const ref = window.__phedit.referenceCell({
+            text: cell.text, w, h, x: penX - x0, y: baseline - top,
+            fg: hex(attrs.fg), bg: hex(attrs.bg), face,
+          }).data;
 
           let maxDiff = 0;
           let differing = 0;

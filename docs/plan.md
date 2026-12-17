@@ -36,6 +36,7 @@ Status: `done` / `active` / `next` / `later`.
 | Grid phase 6 | `PHEDIT_UI` removed (nvim is always the grid), `ext_cmdline`/`ext_messages` and the `nvim:ui` channel deleted, `nvim:set-cursor` deleted, `render_spec` on the built-in editor, `perf_spec` re-pointed at the grid | The instrumented "echo" metric silently changed meaning: in grid mode a key resolves on the first patch that bumps the revision, which in a terminal can be the prompt redraw. Terminal echo is now measured by watching the terminal caret: p50 18.7 ms, which is Neovim's `REFRESH_DELAY` plus the pty |
 | Grid phase 4 | Mouse via `nvim_input_mouse` (press/drag/release/wheel), `grid_scroll`, `grid_mouse_spec` | A drag needs its events paced: three mouse requests in one tick do not select. `zz`/wheel work through `grid_scroll`, so the "needs `win_viewport`" assumption was wrong except for smooth scrolling |
 | Latency investigation | Real echo measurement (one key in flight, split into engine->page and draw) plus paint-on-arrival | `:terminal` echo was not a phedit problem: Neovim throttles terminal *buffer* updates with `REFRESH_DELAY 10` (`src/nvim/terminal.c`), so the TUI pays it too. What *was* ours: drawing waited for the next animation frame, costing up to 16 ms. Painting on arrival took buffer echo from 5.6 to 1.8 ms p50 and terminal echo from 12.6 to 5.9 ms |
+| Layout and weight parity (round 1) | Leading from the font metrics (1.002 em), zero grid margins in cells, a native title bar carrying Neovim's `set_title`, and an atlas rasterised at 8x and box-downsampled in 2:1 steps; `parity_spec` gates the geometry against `vim.o.columns`/`lines` | The screens now have the same grid (58x35 against 58x36), the same wrap and the same stem width. Two surprises: `drawImage` is a box filter only at 2:1 (3:1 and 4:1 alias, and made text *harder* than 1:1), and `'title'` is off by default with the startup title computed before any UI attaches, so a GUI has to `:set title` after the wiring to receive `set_title`. The larger grid then exposed a per-cell cost: `hl.resolve()` allocated an object 6165 times per frame, and caching it made frames 4.4x cheaper (1.49 -> 0.34 ms) and keystroke echo p50 4.2 -> 1.9 ms |
 | Native parity measurement | Compared a screenshot of the same README in phedit and in `nvim` in Ghostty, then reproduced phedit's half from its own framebuffer to validate the method: geometry, leading, margins, colours, and the ink area of glyphs against the font outlines ([native-parity.md](native-parity.md)) | Leading was 1.45 em where the font asks for 1.00 em (23 rows against 36 in the same window), margins cost 7 columns and 1.5 rows, and the glyphs carry 35% more ink. The last one is Chromium's canvas text, measured at 133% of the outline area against FreeType's 97%; no Chromium switch changes it, so canvas equality and native equality are different goals |
 | Flake hunt | Six clean full runs after fixing the mechanism, not the symptom | Failures that only appeared under the full suite were input leaking into the *next* test's engine: every push is now gated on the engine generation (not just the exit), and `clear()` drains renderer-to-main IPC with a ping round trip before and after the restart. Page-error capture was added, because an exception inside a keydown handler drops the key and looks like "the engine ignored it". The oracle retry policy was validated by mutation (re-introducing the `new_last` delete count fails both attempts) |
 Bugs fixed so far: non-hermetic isolation, the `cmdline_hide` crash,
@@ -51,9 +52,9 @@ restart.
 ```
 npm test                       # lint + unit + rpc + engine
   lint         63 files                                          PASS
-  test/unit    67 tests   ~100 ms    no Electron, no nvim        PASS
+  test/unit   102 tests   ~150 ms    no Electron, no nvim        PASS
   test/rpc     34 tests    ~4 s      real nvim, no Electron      PASS
-  test/engine  22 files   145 pass, 1 pending, 9 tier-gated      PASS
+  test/engine  23 files   150 pass, 0 pending, 9 tier-gated      PASS
 npm run test:render  (PIXEL_TEST=1)   8 + 5 assertions, 2 goldens, 1 pending   PASS
 npm run test:perf    (PERF_TEST=1)    echo p50 1.8 ms / p95 2.9 ms PASS
 npm run test:editor                   13 checks                 PASS
@@ -191,28 +192,20 @@ documented in the module so the next person does not rediscover it.
 
 ## Next three tasks
 
-1. **The parity harness** ([parity-harness.md](parity-harness.md)). A
-   `parity_spec` that pins the geometry contract (`cellW == advance`,
-   `lineH == round(ascent+descent)`, zero margins, `cols x rows` derived from the
-   window) against a reference `nvim --clean` over RPC, then `npm run parity`
-   with a CoreText reference rasteriser for the pixel gates, and the Ghostty/file
-   drivers behind the Screen Recording permission. Acceptance: the harness
-   reproduces the `native-parity.md` table on its own, and its P1 gates are the
-   tests that fixes 1-3 turn green.
+1. **The parity harness proper** ([parity-harness.md](parity-harness.md)).
+   Geometry is now gated by `parity_spec` and weight by `render_spec`; what is
+   missing is the tooling around them: `npm run parity` with the `coretext`
+   driver, the `file:<png>` driver (a screenshot, cell-aligned), the Ghostty
+   driver behind the Screen Recording permission, and `report.json` marking up
+   the `native-parity.md` tables. Acceptance: `npm run parity` reproduces those
+   tables on its own, and a cell-aligned SSIM replaces the hand alignment.
 
-2. **Native layout parity** ([native-parity.md](native-parity.md) findings 1-3).
-   Line height from the font metrics (`ascent + descent`, 1.0 em) instead of
-   `LINE_HEIGHT_EM = 1.45`; margins in cells and defaulting to 0; a native title
-   bar with the buffer name, which also removes the reason for the 2.2 em top
-   margin. Acceptance: at `1505x1912` the grid is 58x36 like the reference, the
-   same README wraps on the same words, and `win.getTitle()` names the file.
+2. **Remaining pixel gaps** (findings in the harness plan, items 6-10): caret
+   attribute colour, per-cell backgrounds for trailing cells, underline
+   thickness and position, bold+italic (no BoldItalic TTF is bundled), and wide
+   glyph coverage. Acceptance: one fixture row each, P2 gates.
 
-3. **Glyph weight** (finding 4). 2x supersampled atlas tiles first (133% -> 115%
-   of the outline area), then decide on an exact-coverage rasteriser. The
-   `pending` in `render_spec` is the gate; keystroke latency must not move.
-   Acceptance: ink within 5% of the outline area, canvas equality still 0.
-
-4. **Plugin surfaces** ([customization.md](customization.md) item 3).
+3. **Plugin surfaces** ([customization.md](customization.md) item 3).
    `ext_popupmenu` for completion, then `ext_multigrid` for floats and splits
    (`telescope`, `fzf-lua`, `noice`, LSP floats, `vim.ui.select`). Acceptance: a
    fixture completion menu and a floating window render with correct colours and

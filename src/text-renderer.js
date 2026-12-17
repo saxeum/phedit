@@ -20,7 +20,8 @@
   const {
     BG, FG, BG_COLOR,
     PLACEHOLDER_COLOR, PLACEHOLDER, BASE_FONT_PX, LINE_HEIGHT_EM, CARET_BLINK_MS,
-    TAB_SPACES, MARGIN_X_EM, MARGIN_Y_EM, GRID_MARGIN_BOTTOM_EM, DEBUG,
+    TAB_SPACES, GRID_LEADING, GRID_MARGIN_X_CELLS,
+    GRID_MARGIN_Y_CELLS, DEBUG,
   } = deps.constants;
   const { VERT_SRC, FRAG_SRC, compile } = deps.shaders;
   const { GlyphAtlas } = deps.atlas;
@@ -206,6 +207,19 @@
       this.caretPhase = 0;
     }
 
+    /**
+     * Grid mode is known before the source is attached (the engine flag decides
+     * it), but the metrics are computed when the surface is first sized. Setting
+     * the flag has to invalidate them, or the first frame keeps the text
+     * editor's line height and the grid's rows are wrong until a resize.
+     */
+    setGridMode(on) {
+      if (this.gridMode === Boolean(on)) return;
+      this.gridMode = Boolean(on);
+      this.fontPx = 0; // force re-derivation of cellW / lineH from the font
+      this.invalidate();
+    }
+
     setZoom(z) {
       this.zoom = Math.min(4, Math.max(0.5, z));
       this.fontPx = 0; // force re-rasterisation
@@ -237,23 +251,40 @@
       this.atlases.clear();
       this.atlas = this.atlasFor('regular');
       this.cellW = this.atlas.advance;
-      this.lineH = Math.round(fontPx * LINE_HEIGHT_EM);
+      // Grid mode: the font's own line height, like a terminal emulator. The
+      // font says what it wants (Monofur: ascent + descent = 1.002 em); a
+      // multiplier only exists so the text editor can ask for more air.
+      const metrics = this.atlas.ascent + this.atlas.descent;
+      this.lineH = Math.round(this.gridMode ? metrics * GRID_LEADING
+        : fontPx * LINE_HEIGHT_EM);
       if (DEBUG) {
         console.log(
           `dpr=${dpr} fontPx=${fontPx} advance=${this.cellW.toFixed(3)} ` +
           `ascent=${this.atlas.ascent.toFixed(2)} descent=${this.atlas.descent.toFixed(2)} ` +
           `lineH=${this.lineH}`);
       }
+      // Rasterising a glyph costs a few hundred microseconds at ss=8, which is
+      // a visible share of a keystroke's echo the first time each character is
+      // typed. Printable ASCII is the set typing needs, so warm it once per
+      // font size, before the first frame.
+      this._warmAtlas('regular');
+
       this.invalidate();
+    }
+
+    /** @param {'regular'|'bold'|'italic'} face */
+    _warmAtlas(face) {
+      const atlas = this.atlasFor(face);
+      for (let code = 0x20; code <= 0x7e; code++) atlas.get(String.fromCharCode(code), 0);
     }
 
     /** Grid geometry: cells are drawn 1:1, no wrap, no scroll of our own. */
     _computeGridLayout() {
-      const marginX = Math.round(this.fontPx * MARGIN_X_EM);
-      const marginY = Math.round(this.fontPx * MARGIN_Y_EM);
-      // The last row is Neovim's command line, so the bottom only needs a small
-      // stop: a symmetric margin wastes a band of pixels under it.
-      const marginBottom = Math.round(this.fontPx * GRID_MARGIN_BOTTOM_EM);
+      // In cells, and zero by default: the grid is the whole window, like a
+      // terminal. Anything else costs columns and rows of text.
+      const marginX = Math.round(GRID_MARGIN_X_CELLS * this.cellW);
+      const marginY = Math.round(GRID_MARGIN_Y_CELLS * this.lineH);
+      const marginBottom = marginY;
       // `|| 0` guards a NaN from a bad constant: `Math.max(1, NaN)` is NaN, and a
       // NaN row count is silently clamped to the previous grid size by nvim,
       // which looks like "the layout did not update" rather than a bug.

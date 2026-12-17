@@ -23,7 +23,7 @@ const GOLDEN_DIR = path.join(__dirname, '..', '..', 'render', 'golden');
 const ROOT = path.join(__dirname, '..', '..');
 
 module.exports = ({
-  describe, it, pending, beforeEach, press, js, expect, snapshot, win, ok, eq,
+  describe, it, beforeEach, press, js, expect, snapshot, win, ok, eq,
 }) => {
   // This spec runs without NVIM: the line renderer is the built-in editor's
   // path now. Seed it directly instead of through the engine.
@@ -59,23 +59,21 @@ module.exports = ({
         'glyph-area.json was measured from this font file; regenerate it if the font changed');
     });
 
-    pending('draws glyph ink at the outline area, not 1.33x of it', async () => {
-      const size = 52;
-      const mass = await js(`(async () => {
-        await document.fonts.load('${size}px "Monofur NFM"');
-        await document.fonts.ready;
+    it('draws glyph ink at the outline area, not 1.33x of it', async () => {
+      // The atlas supersamples and downsamples in 2:1 steps; measured on white
+      // on black, that lands the deposited ink within 5% of the font's own
+      // outline area. Chromium's 1x canvas text is 133.6% of it, which is what
+      // made phedit's text heavier than a terminal's (docs/native-parity.md).
+      const size = await js('window.__textRenderer.fontPx');
+      const mass = await js(`(() => {
         const out = {};
         for (const glyph of ['o', 'a', 'H']) {
-          const canvas = document.createElement('canvas');
-          canvas.width = 100; canvas.height = 100;
-          const ctx = canvas.getContext('2d');
-          ctx.font = '${size}px "Monofur NFM"';
-          ctx.textBaseline = 'alphabetic';
-          ctx.fillStyle = '#ffffff';
-          ctx.fillText(glyph, 20, 80);
-          const px = ctx.getImageData(0, 0, 100, 100).data;
+          const ref = window.__phedit.referenceCell({
+            text: glyph, w: 100, h: 100, x: 20, y: 80,
+            fg: '#ffffff', bg: '#000000', face: 'regular',
+          });
           let sum = 0;
-          for (let i = 3; i < px.length; i += 4) sum += px[i] / 255;
+          for (let i = 0; i < ref.data.length; i += 4) sum += ref.data[i] / 255;
           out[glyph] = sum;
         }
         return out;
@@ -83,7 +81,7 @@ module.exports = ({
       for (const [glyph, ink] of Object.entries(mass)) {
         const ratio = ink / (AREAS.glyphs[glyph] * size * size);
         ok(Math.abs(ratio - 1) < 0.05,
-          `${glyph}: ${ink.toFixed(1)} px^2 = ${(100 * ratio).toFixed(1)}% of the outline area`);
+          `${glyph} at ${size}px: ${ink.toFixed(1)} px^2 = ${(100 * ratio).toFixed(1)}% of the outline area`);
       }
     });
   });
@@ -291,19 +289,13 @@ module.exports = ({
           // Framebuffer (GL origin is bottom-left).
           const px = window.__phedit.pixels(x0, r.canvas.height - (top + h), w, h);
 
-          // The same glyph, drawn by a plain 2D canvas at the same device size.
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#24283b';
-          ctx.fillRect(0, 0, w, h);
-          ctx.font = r.fontPx + 'px "Monofur NFM"';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'alphabetic';
-          ctx.fillStyle = '#c0caf5';
-          ctx.fillText(ch, penX - x0, baseline - top);
-          const ref = ctx.getImageData(0, 0, w, h).data;
+          // The same glyph through the app's own reference rasterisation (same
+          // supersampling, same 2:1 chain), so this compares the pipeline - the
+          // tile crop, the UVs, the blending - and not the rasteriser.
+          const ref = window.__phedit.referenceCell({
+            text: ch, w, h, x: penX - x0, y: baseline - top,
+            fg: '#c0caf5', bg: '#24283b', face: 'regular',
+          }).data;
 
           let maxDiff = 0;
           let differing = 0;

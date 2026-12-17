@@ -22,6 +22,10 @@
     const attrs = new Map();     // id -> raw rgb attribute map
     const groups = new Map();    // name -> id
     const names = new Map();     // id -> name
+    // Resolving allocates an object and walks the flag list; a full-screen frame
+    // asks for the same handful of ids thousands of times, so cache the result
+    // until the table changes.
+    const resolved = new Map();  // id -> resolved attribute
 
     const hl = {
       /** default_colors_set */
@@ -29,11 +33,13 @@
         defaults.fg = fg;
         defaults.bg = bg;
         defaults.sp = sp;
+        resolved.clear();
       },
 
       /** hl_attr_define: `rgb` is Neovim's `rgb_attr` map. */
       define: (id, rgb) => {
         attrs.set(id, rgb || {});
+        resolved.clear();
       },
 
       /** hl_group_set */
@@ -56,6 +62,8 @@
        * with no attributes should look like.
        */
       resolve: (id) => {
+        const cached = resolved.get(id);
+        if (cached !== undefined) return cached;
         const attr = attrs.get(id) || {};
         const out = {
           fg: typeof attr.foreground === 'number' && attr.foreground >= 0
@@ -89,6 +97,7 @@
           out.fg = out.bg;
           out.bg = fg;
         }
+        resolved.set(id, out);
         return out;
       },
     };

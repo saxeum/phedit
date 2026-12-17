@@ -50,7 +50,10 @@ module.exports = ({
     });
 
     it('pages overflowing output with -- More --, then clears', async () => {
-      await cmd('lua for i=1,40 do print("line " .. i) end');
+      // Overflow the screen it actually has, not a guessed 40 lines: the grid
+      // is as tall as the font's own line height allows.
+      const rows = (await snapshot()).visibleRows;
+      await cmd(`lua for i=1,${rows + 8} do print("line " .. i) end`);
       const frame = await waitFor((f) => f.grid.some((line) => /^-- More --/.test(line)),
         'the -- More -- pager');
       ok(frame.grid.some((line) => line === 'line 1'), 'the first page starts at line 1');
@@ -58,7 +61,7 @@ module.exports = ({
       // Space pages through `-- More --` (Enter scrolls a line at a time). When
       // the output ends, Neovim clears the message area: there is no prompt for
       // a paged message.
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 8; i++) {
         const current = await snapshot();
         if (!current.grid.some((line) => /^(-- More --|line 1)$/.test(line))) break;
         await press(' ');

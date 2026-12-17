@@ -22,6 +22,17 @@
   // Boot
   // ---------------------------------------------------------------------------
 
+  /**
+   * The window title follows Neovim's own `set_title`, which is the same string
+   * a terminal window gets over OSC 0 - so the titlebar says what Ghostty's says.
+   */
+  function syncTitle(source) {
+    const state = source && source.state;
+    if (!state) return;
+    const title = state.title || '';
+    if (title && document.title !== title) document.title = title;
+  }
+
   /** Start headless nvim and hand the renderer a remote text source. */
   async function connectNvim(renderer) {
     renderer._ensureScene();
@@ -55,6 +66,7 @@
       renderer.perf.pushes.state++;
       src.applyState(state);
       renderer.noteChange();
+      syncTitle(src);
       renderer.invalidate();
       renderer.paintNow();
     });
@@ -66,6 +78,7 @@
         src.applyEvents(patch);
       }
       renderer.noteChange();
+      syncTitle(src);
       renderer.invalidate();
       renderer.paintNow();
     });
@@ -74,6 +87,7 @@
       src.lines = payload.lines && payload.lines.length ? payload.lines : [''];
       src.applyState(payload.state);
       renderer.noteChange();
+      syncTitle(src);
       renderer.invalidate();
       renderer.paintNow();
     });
@@ -93,9 +107,10 @@
     src.applyState(started.state);
 
     renderer.source = src;
+    renderer.setGridMode(Boolean(src.state));
+    syncTitle(src);
     // Grid mode is a property of the source, which is attached after the
     // renderer exists: decide it here, not only in the constructor.
-    renderer.gridMode = Boolean(src && src.state);
     renderer.invalidate();
     window.__boot = 'ready';
     if (DEBUG) console.log(`engine: ${started.engine}`);
@@ -212,6 +227,40 @@
           pending: renderer.perf.pending.length,
           pushes: { ...renderer.perf.pushes },
         }),
+      },
+
+      /**
+       * Reference rasterisation for the render tests: a whole cell drawn the way
+       * the atlas draws it - at `atlas.ss` and downsampled in 2:1 steps - so the
+       * comparison measures the pipeline (tiles, UVs, blending) and not the
+       * rasteriser's choice of coverage. Returns RGBA, top-down.
+       */
+      referenceCell({ text, w, h, x, y, fg, bg, face }) {
+        const atlas = renderer.atlasFor(face || 'regular');
+        const ss = atlas.ss;
+        let canvas = document.createElement('canvas');
+        canvas.width = w * ss;
+        canvas.height = h * ss;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.font = atlas.bigFont;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = fg;
+        ctx.fillText(text, x * ss, y * ss);
+        while (canvas.width > w) {
+          const next = document.createElement('canvas');
+          next.width = canvas.width / 2;
+          next.height = canvas.height / 2;
+          const nextCtx = next.getContext('2d');
+          nextCtx.imageSmoothingEnabled = true;
+          nextCtx.imageSmoothingQuality = 'high';
+          nextCtx.drawImage(canvas, 0, 0, next.width, next.height);
+          canvas = next;
+        }
+        const ctx2 = canvas.getContext('2d');
+        return { width: w, height: h, data: Array.from(ctx2.getImageData(0, 0, w, h).data) };
       },
 
       // Read back from the drawing buffer (origin bottom-left, as GL defines it).

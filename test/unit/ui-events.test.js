@@ -141,10 +141,17 @@ test('unknown events are counted, never applied', () => {
   const { state } = replay('number-statusline');
   const seen = [...state.unknown.keys()];
   assert.ok(seen.length > 0, `unknown events recorded: ${seen.join(', ')}`);
-  for (const name of ['option_set', 'set_title', 'grid_line']) {
-    assert.equal(state.unknown.has(name), name === 'option_set' || name === 'set_title',
-      `${name} handled correctly`);
+  for (const name of ['option_set', 'grid_line']) {
+    assert.equal(state.unknown.has(name), name === 'option_set', `${name} handled correctly`);
   }
+});
+
+test('set_title carries the window title a terminal would get', () => {
+  const state = createState(80, 24);
+  applyBatch(state, [['set_title', ['README.md']], ['flush', []]]);
+  assert.equal(state.title, 'README.md');
+  assert.equal(state.unknown.has('set_title'), false, 'set_title is handled, not unknown');
+  assert.equal(state.unknown.has('set_icon'), false, 'set_icon is recognised');
 });
 
 test('a second batch updates the same model in place', () => {

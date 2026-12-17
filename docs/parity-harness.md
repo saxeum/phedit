@@ -15,7 +15,7 @@ each checkable:
 
 | Gate | What it asserts | Tolerance |
 | --- | --- | --- |
-| **P1 grid** | same screen text per cell, same cell colours, same `cellW`, `lineH`, grid origin, `cols x rows` | exact |
+| **P1 grid** | same screen text per cell, same cell colours, same `cellW`, `lineH`, grid origin, `cols x rows` | exact (green: `parity_spec`) |
 | **P2 weight** | per-glyph ink mass against the font outline; stem width; antialiased-pixel share; 10-90% edge width | ±5% / ±1 px / ±10 pp |
 | **P3 look** | downscaled, luminance-only SSIM between the two captures | >= 0.99, judged per fixture |
 
@@ -106,7 +106,8 @@ Every comparison runs under a pinned state, on both sides:
   ASCII, box drawing, Nerd icons, CJK and emoji, bold/italic/bold+italic,
   underline/undercurl/strikethrough, all 16 ANSI colours as backgrounds, a tab,
   trailing spaces, `Visual` selection, `CursorLine`, the statusline and a
-  cmdline), and it fits in 36 x 58 so nothing scrolls;
+  cmdline), and it fits in 58 x 34 cells (58 * 26 by 34 * 52 device px = 754x884
+  CSS, plus a title bar, which fits a 949-point screen) so nothing scrolls;
 * `nvim --clean -n -c 'luafile theme.lua'` where `theme.lua` is written from the
   exported `THEME_LUA`, so the reference runs the same highlight set the app runs;
 * `font-size` pinned so the em is 52 device px on both sides (Ghostty:
@@ -233,11 +234,11 @@ obvious when it is done. Ordered by pixels-changed per unit of work.
 
 | # | Fix | Where | Today -> target | Gate |
 | --- | --- | --- | --- | --- |
-| 1 | Line height from the font metrics: `lineH = round((ascent + descent) * leading)`, `leading` default 1.0, `LINE_HEIGHT_EM` kept as an option for the built-in editor | `src/constants.js`, `src/text-renderer.js:_syncSurface` | 75 px -> 52 px, 23 rows -> 36 | P1: `lineH == round(ascent+descent)`, rows parity, caret cell 26x52 |
-| 2 | Margins in cells, default 0: `MARGIN_X_CELLS = 0`, `MARGIN_Y_CELLS = 0` | `src/constants.js`, `_computeGridLayout` | 50 cols -> 58, wrap parity | P1: cols parity, same wrap lines as the reference |
-| 3 | Native window chrome: `titleBarStyle: 'default'`, window title from the buffer name (`README.md`, like Ghostty's `nvim README.md`), which is what makes margin 0 safe | `main.js`, `nvim-backend.js` (title from the snapshot name) | no title -> `README.md`; text no longer starts 114 px down | P1: `win.getTitle()`; no ink in the titlebar region |
-| 4 | Glyph weight, step 1: rasterise atlas tiles at 2x and box-downsample (`imageSmoothingQuality = 'high'`), keeping the 1:1 quad blit | `src/atlas.js` | 133.6% of the outline -> 115% | P2: ink ratio 105-120%, stems 4 px -> 3-4 px |
-| 5 | Glyph weight, step 2 (only if 4 is not enough): rasterise the glyph outlines ourselves with exact area coverage, or a 4x supersample | `src/atlas.js` (+ a small rasteriser) | 115% -> 100-107% | P2: ink ratio 95-105%, AA share 21% -> ~37% |
+| 1 | **done**: line height from the font metrics, `GRID_LEADING` 1.0, `LINE_HEIGHT_EM` kept for the built-in editor | `src/constants.js`, `src/text-renderer.js:_syncSurface` | 75 px -> 52 px, 23 -> 35 rows | `parity_spec`: `lineH == round(ascent+descent)` |
+| 2 | **done**: margins in cells, default 0 (`GRID_MARGIN_X_CELLS`/`GRID_MARGIN_Y_CELLS`) | `src/constants.js`, `_computeGridLayout` | 50 cols -> 58, wrap parity | `parity_spec`: cols == `vim.o.columns` |
+| 3 | **done**: native title bar, and the window title mirrors Neovim's `set_title` (`title` is enabled in the wiring, and each `set_title` event updates `document.title`) | `main.js`, `nvim-backend.js`, `src/ui-events.js`, `renderer.js` | no title -> Neovim's own title string | `parity_spec`: `document.title`, `win.getTitle()`, and it names the buffer |
+| 4 | **done**: atlas tiles rasterised at `ss = 8` and box-downsampled in **2:1 steps**, quad blit still 1:1 | `src/atlas.js` | 133.6% of the outline -> 99.8% (single glyph), app aggregate 122% -> 90% | `render_spec` gates ink within 5% of the outline at the app's font size |
+| 5 | Not needed as a separate step: the supersampling converged. Recorded here because a single 3:1 or 4:1 downscale is *not* a box filter (measured: 3:1 aliases to 90% opaque ink, 4:1 to 79%, against 60-63% for native), which is why the chain exists | `src/atlas.js` | - | - |
 | 6 | Caret: it already follows `lineH` after (1); then make the block colour come from the `Cursor` attribute when Neovim sends one, so a themed cursor looks the same | `src/text-renderer.js` caret block | 26x75 -> 26x52, colour parity | P2: caret cell identical in size, colour relation identical |
 | 7 | Cell backgrounds: paint every cell rect including trailing spaces, the pad after the last column, and the last row when it is the cmdline | `_renderGrid` background pass | full-width `StatusLine`, `Visual`, `CursorLine` bands | P1: per-cell background equality on the fixture |
 | 8 | Underline family: underline/undercurl/strikethrough thickness and position from the cell metrics instead of a guessed fraction | `src/text-renderer.js` (`_pushBatchRect` uses) | 1 px line at the right offset | P2: the underline row's pixel profile |
