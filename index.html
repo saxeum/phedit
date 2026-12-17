@@ -15,6 +15,24 @@
     font-display: block;
   }
 
+  /* Faces for Neovim highlight attributes. There is no bold-italic TTF, so
+     bold+italic falls back to bold (documented in src/atlas.js). */
+  @font-face {
+    font-family: 'Monofur NFM';
+    src: url('fonts/MonofurNerdFontMono-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+    font-display: block;
+  }
+
+  @font-face {
+    font-family: 'Monofur NFM';
+    src: url('fonts/MonofurNerdFontMono-Italic.ttf') format('truetype');
+    font-weight: 400;
+    font-style: italic;
+    font-display: block;
+  }
+
   html, body {
     margin: 0;
     padding: 0;
@@ -43,6 +61,20 @@
 <body>
   <div id="drag"></div>
   <canvas id="screen"></canvas>
+  <!-- Classic scripts, in dependency order: each module exports to window.Phedit.
+       See src/constants.js and docs/testing.md. -->
+  <script src="src/constants.js"></script>
+  <script src="src/keys.js"></script>
+  <script src="src/editor.js"></script>
+  <script src="src/nvim-source.js"></script>
+  <script src="src/layout.js"></script>
+  <script src="src/shaders.js"></script>
+  <script src="src/atlas.js"></script>
+  <script src="src/grid.js"></script>
+  <script src="src/highlights.js"></script>
+  <script src="src/ui-events.js"></script>
+  <script src="src/grid-source.js"></script>
+  <script src="src/text-renderer.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

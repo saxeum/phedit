@@ -21,7 +21,11 @@ class NvimRpc {
     this.handlers = new Map();
     this.closed = false;
     this._readLoop();
-    proc.on('exit', () => this._failAll(new Error('nvim exited')));
+    // A spawn failure (missing binary) emits 'error' and never 'exit', so both
+    // must fail pending requests: otherwise startNvim() waits forever for
+    // nvim_get_api_info and the app hangs instead of falling back.
+    proc.on('error', (err) => this._fail(err));
+    proc.on('exit', () => this._fail(new Error('nvim exited')));
     proc.stdin.on('error', () => {});
   }
 
@@ -33,7 +37,13 @@ class NvimRpc {
     } catch (err) {
       this._failAll(err);
     }
-    if (!this.closed) this._failAll(new Error('nvim stream ended'));
+    if (!this.closed) this._fail(new Error('nvim stream ended'));
+  }
+
+  /** Mark the channel dead and reject everything still waiting. */
+  _fail(err) {
+    this.closed = true;
+    this._failAll(err);
   }
 
   _dispatch(message) {
