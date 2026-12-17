@@ -59,14 +59,31 @@ module.exports = ({
       ok(plain.cell.hl !== (await attrsAt(0, 1)).cell.hl, 'a different attr id from the bold text');
     });
 
-    it('uses the bold and italic faces, not the regular atlas', async () => {
+    it('draws bold text with the regular face by default, and italic with its own', async () => {
       await seed();
       await waitForCells();
       // Force a frame with the painted cells drawn.
+      const info = await expect({ lines: [' i ', ' i ', ' i ', ''] })
+        && await js('window.__phedit.instances()');
+      const faces = await js('window.__phedit.atlasFaces()');
+      ok(!faces.includes('bold'),
+        `no bold atlas by default (a terminal with font-style-bold = false): ${JSON.stringify(faces)}`);
+      ok(faces.includes('italic'), `italic atlas created: ${JSON.stringify(faces)}`);
+      ok((info.faces.italic || 0) > 0, `italic glyphs in the italic pass: ${JSON.stringify(info.faces)}`);
+    });
+
+    it('draws bold text from the bold atlas when the face is enabled', async () => {
+      // The per-face atlas bug was bold/italic quads sampling the regular
+      // texture, so this has to be checkable with the bold face switched on.
+      await js('window.__textRenderer.setBoldFace(true)');
+      await seed();
+      await waitForCells();
       await expect({ lines: [' i ', ' i ', ' i ', ''] });
+      const info = await js('window.__phedit.instances()');
       const faces = await js('window.__phedit.atlasFaces()');
       ok(faces.includes('bold'), `bold atlas created: ${JSON.stringify(faces)}`);
-      ok(faces.includes('italic'), `italic atlas created: ${JSON.stringify(faces)}`);
+      ok((info.faces.bold || 0) > 0, `bold glyphs in the bold pass: ${JSON.stringify(info.faces)}`);
+      await js('window.__textRenderer.setBoldFace(false)');
     });
 
     it('resolves underline, its special colour, and reverse', async () => {
@@ -126,9 +143,9 @@ module.exports = ({
     // cell differed from its canvas reference on *every* channel (max 255);
     // the residual now is antialiasing, a few grey levels on a couple of pixels.
     it('an attributed cell is drawn from its own face atlas', async () => {
-      // Phase 3's fidelity gate: attributes must not cost a single channel. A
-      // bold glyph on a painted background is compared with a plain canvas
-      // doing fillRect + bold fillText at the same pen position and size.
+      // Phase 3's fidelity gate: attributes must not cost a single channel. An
+      // attributed glyph on a painted background is compared with the same
+      // rasterisation (that face, that foreground) at the same pen position.
       await seed();
       await waitForCells();
       // A block caret is drawn as a filled cell with the glyph in the
@@ -160,7 +177,9 @@ module.exports = ({
           const px = window.__phedit.pixels(x0, r.canvas.height - (top + h), w, h);
 
           const hex = (v) => '#' + (v >= 0 ? v : 0).toString(16).padStart(6, '0');
-          const face = attrs.bold ? 'bold' : attrs.italic ? 'italic' : 'regular';
+          // The face the renderer picks for these attributes: with bold off it is
+          // the regular face even for a bold cell.
+          const face = r._faceOf(attrs);
           const ref = window.__phedit.referenceCell({
             text: cell.text, w, h, x: penX - x0, y: baseline - top,
             fg: hex(attrs.fg), bg: hex(attrs.bg), face,

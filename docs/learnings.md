@@ -243,6 +243,21 @@ before touching the engine, the renderer or the test harness.
     count and asserts the cost per 1000 cells. Otherwise a geometry change that
     renders *correctly* looks like a performance regression.
 
+31. "The command line persists after Enter" is Neovim's behaviour, not ours.
+    Verified in a real TUI (`tmux new-session -d ...`, `send-keys ':e README.md'
+    Enter`, `capture-pane`): the last row still shows `:e README.md` afterwards,
+    and the next screen update clears it. Stock Neovim emits **no** `grid_line`
+    for that row on `<CR>` (only `grid_cursor_goto`, `mode_change`, ...), so a UI
+    that renders cells faithfully shows it too. The setups where it looks
+    cleared have `noice.nvim` or similar moving messages out of the grid.
+    Check the TUI before "fixing" it.
+31b. Bold is a *terminal configuration* difference, not a rendering one: this
+    machine's Ghostty has `font-style-bold = false`, so its nvim draws bold text
+    with the regular face and phedit's real Bold TTF looked "blown out" next to
+    it. phedit now matches: bold off by default, `PHEDIT_BOLD=1` to opt in. The
+    same class of difference covers `macos-titlebar-style` and colorschemes:
+    compare like-for-like configs before calling it a bug.
+
 ## Config, probes and messages
 
 28. A second engine spawned into Electron right after a SIGKILLed one exited on

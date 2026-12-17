@@ -152,7 +152,7 @@ appear as monochrome silhouettes from the fallback font).
 | `preload.js` | sandboxed `contextBridge` API for the Neovim engine |
 | `docs/nvim-rpc.md` | investigation notes and measurements for the Neovim engine |
 | `index.html` | `@font-face` for the bundled TTF, canvas |
-| `fonts/` | Monofur Nerd Font Mono (regular, bold, italic) |
+| `fonts/` | Monofur Nerd Font Mono (bold is off by default; `PHEDIT_BOLD=1`) |
 | `tools/zoom.js` | crop + nearest-neighbour upscale a screenshot, for pixel inspection |
 | `tools/cmap.js` | dump the font's cmap / check codepoint coverage |
 | `tools/shotpage.js` | screenshot an arbitrary HTML page |

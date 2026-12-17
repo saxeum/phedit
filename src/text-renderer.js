@@ -20,7 +20,7 @@
   const {
     BG, FG, BG_COLOR,
     PLACEHOLDER_COLOR, PLACEHOLDER, BASE_FONT_PX, LINE_HEIGHT_EM, CARET_BLINK_MS,
-    TAB_SPACES, GRID_LEADING, GRID_MARGIN_X_CELLS,
+    BOLD_FACE, TAB_SPACES, GRID_LEADING, GRID_MARGIN_X_CELLS,
     GRID_MARGIN_Y_CELLS, DEBUG,
   } = deps.constants;
   const { VERT_SRC, FRAG_SRC, compile } = deps.shaders;
@@ -103,9 +103,13 @@
       gl.vertexAttribDivisor(3, 1);
       gl.bindVertexArray(null);
 
+      const params = new URLSearchParams(location.search);
       // ?zoom=<n> is a dev knob (also handy for screenshots).
-      const zoomParam = Number(new URLSearchParams(location.search).get('zoom'));
+      const zoomParam = Number(params.get('zoom'));
       this.zoom = Number.isFinite(zoomParam) && zoomParam > 0 ? zoomParam : 1;
+      // Bold is regular weight unless asked for (PHEDIT_BOLD=1 -> ?bold=1).
+      const boldParam = params.get('bold');
+      this.boldFace = boldParam === null ? BOLD_FACE : boldParam === '1';
 
       this.source = source || new Editor();
       // Grid mode: the source carries a cell grid (GridSource). Everything the
@@ -311,14 +315,21 @@
     }
 
     /**
-     * Which face an attribute needs. There is no bold-italic TTF in `fonts/`,
-     * so bold+italic is drawn bold (a documented approximation, not an invented
-     * slant).
+     * Which face an attribute needs. With bold disabled (the default) bold text
+     * is drawn with the regular face and bold+italic with the italic face; with
+     * it enabled, bold+italic is drawn bold, because there is no bold-italic TTF
+     * in `fonts/` (a documented approximation, not an invented slant).
      */
     _faceOf(attrs) {
-      if (attrs.bold) return 'bold';
+      if (attrs.bold && this.boldFace) return 'bold';
       if (attrs.italic) return 'italic';
       return 'regular';
+    }
+
+    /** Test hook: switch the bold face on or off at runtime. */
+    setBoldFace(on) {
+      this.boldFace = Boolean(on);
+      this.invalidate();
     }
 
     /** Soft-wrap the buffer into visual lines. Cheap enough to do eagerly. */

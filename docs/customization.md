@@ -17,11 +17,21 @@ namespace.
 nvim --embed --clean -n <file>
 ```
 
-* `-u NONE`: no `init.lua`/`init.vim`, no plugins, no user mappings. What you see
-  is Neovim's default behaviour - which is why the statusline in the screenshots
-  is the default (inverted) `StatusLine`.
-* `-i NONE`: no shada, so no marks/registers/history leaking between runs.
+* `--clean`: no `init.lua`/`init.vim`, no shada, no user `'runtimepath'` entries -
+  but the **builtin plugins load** (netrw, matchit), which is what a fresh
+  Neovim install is. (`-u NONE -i NONE` was the old default; it also turns
+  plugins off, so `:e .` and `:Explore` did nothing.)
 * `-n`: no swap files.
+* Appended by the wiring: `syntax on`, `filetype plugin indent on`, `:set title`
+  (so the window title is Neovim's own), and the Tokyo Night Storm highlight set
+  when no colorscheme is set - including the markdown groups tokyonight uses
+  (teal heading delimiters, magenta H1, blue `Title`), because a stock instance
+  links them to groups that draw differently.
+
+**Bold is not drawn by default.** Bold text uses the regular face, matching a
+terminal with `font-style-bold = false`; Monofur's bold is very heavy and the
+difference is glaring side by side. `PHEDIT_BOLD=1` switches to the real bold
+face. Italic is unaffected, and bold+italic draws italic while bold is off.
 * `--embed`: does **not** disable config in general; it only pauses startup until
   a UI attaches. Startup is ~13 ms measured (`docs/nvim-rpc.md`).
 

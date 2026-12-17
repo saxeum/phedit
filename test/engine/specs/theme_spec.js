@@ -43,6 +43,30 @@ module.exports = ({
       eq(status.bg, 0x1b1e2d, 'the statusline has its own darker bar');
     });
 
+    it('themes markdown the way tokyonight-storm does', async () => {
+      // Measured from the colorscheme's own table: a stock instance links these
+      // to other groups, so without them a heading delimiter draws in the wrong
+      // colour (the screenshot that started this: a white '#' next to a purple
+      // heading, where Ghostty shows teal).
+      const delim = await hex('markdownHeadingDelimiter');
+      eq(delim.fg, 0x2ac3de, 'heading delimiter teal');
+      const delimiter = await hex('Delimiter');
+      eq(delimiter.fg, 0x2ac3de, 'Delimiter teal');
+      const h1 = await hex('markdownH1');
+      eq(h1.fg, 0xbb9af7, 'H1 magenta');
+      eq(h1.bold, true, 'H1 bold');
+      const h2 = await hex('markdownH2');
+      eq(h2.fg, 0x7aa2f7, 'H2 blue');
+      const url = await hex('markdownUrl');
+      eq(url.fg, 0xff9e64, 'urls orange');
+      const rule = await hex('markdownRule');
+      eq(rule.fg, 0x7dcfff, 'rules cyan');
+      const title = await hex('Title');
+      eq(title.fg, 0x7aa2f7, 'Title blue');
+      const strong = await hex('@markup.strong');
+      eq(strong.bold, true, 'treesitter strong is bold');
+    });
+
     it('enables syntax and filetype detection, off on a stock instance', async () => {
       // A stock instance has no Syntax/FileType hooks at all, so nothing would
       // ever highlight; enabling them is part of the theme setup.

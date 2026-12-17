@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { resolveDocument } = require('./src/document');
@@ -241,6 +241,10 @@ function createWindow() {
     },
   });
 
+  // The app is a dark terminal: without this the macOS title bar follows the
+  // system appearance and a light bar sits above a dark grid.
+  nativeTheme.themeSource = 'dark';
+
   // PHEDIT_WINDOW=WxH pins the *content* size in CSS pixels, so a parity run can
   // ask for exactly cols x rows cells (docs/parity-harness.md).
   function windowSize() {
@@ -265,6 +269,7 @@ function createWindow() {
   const query = {};
   if (process.env.DEBUG) query.debug = '1';
   if (process.env.ZOOM) query.zoom = process.env.ZOOM;
+  if (process.env.PHEDIT_BOLD) query.bold = '1';
   if (USE_NVIM) query.engine = 'nvim';
   win.loadFile(path.join(__dirname, 'index.html'),
     Object.keys(query).length ? { query } : undefined);

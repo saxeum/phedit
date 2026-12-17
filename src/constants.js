@@ -13,6 +13,12 @@
 
   const FONT_FAMILY = 'Monofur NFM';
 
+  // Bold text is drawn with the regular face by default, like a terminal with
+  // `font-style-bold = false`: Monofur's bold is very heavy, and a stock Ghostty
+  // configured that way renders markdown headings thin. `PHEDIT_BOLD=1` (or
+  // `?bold=1`) switches to the real bold face. Italic is unaffected.
+  const BOLD_FACE = false;
+
   // Tokyo Night "storm".
   const BG = [0x24 / 255, 0x28 / 255, 0x3b / 255];       // #24283b
   const FG = [0xc0 / 255, 0xca / 255, 0xf5 / 255, 1.0];  // #c0caf5
@@ -45,7 +51,7 @@
     BG_COLOR, BASE_FONT_PX,
     LINE_HEIGHT_EM, GRID_LEADING, GRID_MARGIN_X_CELLS, GRID_MARGIN_Y_CELLS,
     MARGIN_X_EM, MARGIN_Y_EM, ATLAS_SIZE,
-    CARET_BLINK_MS, TAB_SPACES, PLACEHOLDER, DEBUG };
+    CARET_BLINK_MS, TAB_SPACES, PLACEHOLDER, BOLD_FACE, DEBUG };
   if (IS_NODE) module.exports = api;
   else (window.Phedit = window.Phedit || {}).constants = api;
 })();

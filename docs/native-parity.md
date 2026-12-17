@@ -217,6 +217,14 @@ in
 half mixes grey comments into a measurement that assumes one foreground colour),
 so the single-glyph row is the trustworthy one.
 
+After that comparison: bold is off by default (the terminal in the reference
+had `font-style-bold = false`, so a real Bold TTF was the most obvious remaining
+difference), the title bar is dark (`nativeTheme.themeSource = 'dark'`; a light
+bar above a dark grid was the one jarring rectangle), and the markdown groups
+match tokyonight-storm (teal heading delimiters, magenta H1, blue `Title`). The
+executed command staying in the message row after `<CR>` is Neovim's own
+behaviour, verified in a real TUI (learnings 31).
+
 Still open, from the harness plan: underline thickness and position, wide glyph
 coverage, bold+italic (no BoldItalic TTF is bundled), and the cell-aligned
 SSIM gate that would replace the hand alignment above.
