@@ -149,6 +149,15 @@ before touching the engine, the renderer or the test harness.
     the pre-turn state to the post-turn state. It took a terminal flood from 384
     line pushes to 4.
 
+## Config, probes and messages
+
+28. A second engine spawned into Electron right after a SIGKILLed one exited on
+    its own with code 1 and no stderr (reproduced; the same sequence in Node is
+    fine). Prefer one spawn: probe the configuration headless first.
+28b. `:echomsg` executed through `nvim_command` does not redraw, and a displayed
+    message is cleared by the next redraw (the renderer's UI attach/resize). To
+    show a notice reliably, use `nvim_echo` once the UI has settled.
+
 ## Process
 
 25. State the fate of transitional code the moment you write it (keep / delete in

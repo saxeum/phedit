@@ -76,7 +76,24 @@ function queuePush(kind, payload) {
   schedulePush();
 }
 
-async function bootNvim(file) {
+// How the engine is launched (docs/customization.md):
+//   default                 stock instance: -n -u NONE -i NONE
+//   PHEDIT_USER_CONFIG=1    the user's init.lua and shada, still no swap files
+//   PHEDIT_NVIM_ARGS=...    explicit arguments, e.g. '-n -u ~/init.lua -i NONE'
+// A config gets PHEDIT_STARTUP_TIMEOUT_MS (default 8 s) to reach the event
+// loop; if it does not, the app falls back to the safe arguments and says why.
+function nvimArgs() {
+  const { SAFE_ARGS } = require('./nvim-backend');
+  if (process.env.PHEDIT_NVIM_ARGS) {
+    return process.env.PHEDIT_NVIM_ARGS.split(/\s+/).filter(Boolean);
+  }
+  if (process.env.PHEDIT_USER_CONFIG) return ['--embed', '-n'];
+  return SAFE_ARGS;
+}
+
+const STARTUP_TIMEOUT_MS = Number(process.env.PHEDIT_STARTUP_TIMEOUT_MS || 8000);
+
+async function bootNvim(file, args, timeoutMs = STARTUP_TIMEOUT_MS) {
   const { startNvim } = require('./nvim-backend');
   const generation = ++nvimGeneration;
   // Every push is gated on the generation, not just the exit: a superseded
@@ -86,6 +103,8 @@ async function bootNvim(file) {
   const current = () => generation === nvimGeneration;
   return startNvim({
     file: file || documentFile(),
+    args: args || nvimArgs(),
+    startupTimeoutMs: timeoutMs,
     onLines: (delta) => { if (current()) queuePush('lines', delta); },
     onState: (state) => { if (current()) queuePush('state', state); },
     onGrid: (patch) => { if (current()) queuePush('grid', patch); },
@@ -114,11 +133,55 @@ async function bootNvim(file) {
   });
 }
 
+/**
+ * Start the engine with the configured arguments; if that fails or times out,
+ * fall back to a stock instance and tell the user in Neovim's own message area.
+ */
+async function startEngine(file) {
+  const { SAFE_ARGS, probeConfig } = require('./nvim-backend');
+  let args = nvimArgs();
+  let fallbackReason = null;
+
+  // Only probe a non-default configuration: the default is known to start, and
+  // probing would add a process to every launch.
+  if (args.join(' ') !== SAFE_ARGS.join(' ')) {
+    const ok = await probeConfig(args, STARTUP_TIMEOUT_MS);
+    if (!ok) {
+      fallbackReason = `the config did not start within ${STARTUP_TIMEOUT_MS} ms`;
+      console.warn(`[phedit] ${fallbackReason}; using a stock instance (-u NONE)`);
+      args = SAFE_ARGS;
+    }
+  }
+
+  try {
+    const engine = await bootNvim(file, args);
+    if (fallbackReason) {
+      // Say why, in Neovim's own message area. Messages are grid cells now that
+      // ext_messages is off, and Neovim clears a displayed message at the next
+      // redraw - which the renderer causes when it attaches its UI and resizes.
+      // So wait for that to settle; the notice is transient, exactly as in Vim.
+      setTimeout(() => {
+        engine.execLua('local m = ... vim.api.nvim_echo({{m}}, true, {})', [
+          `phedit: ${fallbackReason}; using -u NONE`,
+        ]).catch(() => {});
+      }, 700);
+    }
+    return engine;
+  } catch (err) {
+    // The probe already chose the arguments, so a failure here is the engine
+    // itself (no nvim binary, a spawn error): report it to the renderer, which
+    // falls back to the built-in editor.
+    const reason = err && err.message ? err.message : String(err);
+    console.warn(`[phedit] engine did not start: ${reason}`);
+    throw err;
+  }
+}
+
 function registerNvimIpc() {
   ipcMain.handle('nvim:start', async (_event, { cols, rows }) => {
     if (nvim) return { ok: true, engine: nvim.version, ...(await nvim.snapshot()) };
     // Re-attach the UI at the size the renderer actually needs.
-    nvim = await bootNvim();
+    nvim = await startEngine();
     nvim.resize(cols, rows);
     return { ok: true, engine: nvim.version, ...(await nvim.snapshot()) };
   });
@@ -139,7 +202,7 @@ function registerNvimIpc() {
       old.stop();
     }
     try {
-      nvim = await bootNvim(file);
+      nvim = await startEngine(file);
     } catch (err) {
       return { ok: false, reason: err && err.message ? err.message : String(err) };
     }

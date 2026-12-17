@@ -173,17 +173,28 @@ function resolveNvim() {
  * @param {() => void} opts.onReload
  * @param {(msg: string) => void} [opts.onError]
  */
+// A stock instance: no user config, no shada, no swap files. `-u NONE` is also
+// the safe mode the app falls back to.
+const SAFE_ARGS = ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'];
+
 async function startNvim({
-  cols = 80, rows = 24, file = null,
+  cols = 80, rows = 24, file = null, args = SAFE_ARGS, startupTimeoutMs = 0,
   onLines, onState, onReload, onGrid, onExit, onError,
 }) {
   const bin = resolveNvim();
   const startedAt = Date.now();
   // Passing the file (even one that does not exist yet) is what makes it a
   // *named* buffer, so `:w` / `:wq` behave exactly as in Neovim.
-  const args = ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'];
-  if (file) args.push(file);
-  const proc = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  const spawnArgs = args.slice();
+  if (!spawnArgs.includes('--embed')) spawnArgs.unshift('--embed');
+  if (file) spawnArgs.push(file);
+  const proc = spawn(bin, spawnArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
+  // A user config that never returns (a blocking prompt, a sleep) means nvim
+  // never reaches its event loop, so `nvim_get_api_info` would wait forever.
+  // Kill it and let the caller fall back instead of showing a blank window.
+  const deadline = startupTimeoutMs > 0
+    ? setTimeout(() => { try { proc.kill('SIGKILL'); } catch { /* gone */ } }, startupTimeoutMs)
+    : null;
   liveChildren.add(proc);
   proc.on('exit', () => liveChildren.delete(proc));
   proc.stderr.on('data', (chunk) => {
@@ -248,6 +259,7 @@ async function startNvim({
   // The theme is appended to the wiring: Tokyo Night Storm when the user has no
   // colorscheme, plus `syntax on` / `filetype on`, which a stock instance lacks.
   await rpc.request('nvim_exec_lua', [LUA_WIRING + THEME_LUA, [chan]]);
+  if (deadline) clearTimeout(deadline);
   debugLog(`wired up in ${Date.now() - startedAt}ms`);
 
   const snapshot = async () => {
@@ -294,4 +306,39 @@ async function startNvim({
   };
 }
 
-module.exports = { startNvim, resolveNvim };
+/**
+ * Does a configuration start? Runs the same arguments headless with `-c qall`
+ * and a deadline. A config that blocks startup (a prompt, a sleep) never exits,
+ * so the probe is killed and reported as false.
+ *
+ * A probe rather than "spawn the real engine, kill it, spawn again": a second
+ * engine spawned into Electron right after a SIGKILLed one died on its own with
+ * exit code 1 (no stderr, reproduced twice, not in Node), and a single spawn is
+ * the more predictable contract.
+ *
+ * @returns {Promise<boolean>} true when nvim started and quit cleanly
+ */
+async function probeConfig(args, timeoutMs = 5000) {
+  const bin = resolveNvim();
+  const probeArgs = args.filter((arg) => arg !== '--embed');
+  if (!probeArgs.includes('--headless')) probeArgs.unshift('--headless');
+  probeArgs.push('-c', 'qall');
+  const proc = spawn(bin, probeArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  proc.stderr.on('data', (chunk) => { stderr += String(chunk); });
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch { /* gone */ }
+      resolve(false);
+    }, timeoutMs);
+    proc.on('error', () => { clearTimeout(timer); resolve(false); });
+    proc.on('exit', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 && stderr.trim()) debugLog(`config probe stderr: ${stderr.trim()}`);
+      resolve(code === 0);
+    });
+  });
+}
+
+module.exports = { startNvim, resolveNvim, probeConfig, SAFE_ARGS };

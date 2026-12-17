@@ -29,6 +29,7 @@ Status: `done` / `active` / `next` / `later`.
 | Grid phase 2 | `ext_linegrid` behind `PHEDIT_UI=grid`, one patch per `flush`, `src/grid-source.js`, `_renderGrid()`, `grid_spec` (6 assertions) | Handlers must be registered before `nvim_ui_attach` or the first frame is lost; a 3-component colour means `alpha = NaN` and every quad vanishes; the last row keeps the last command (as the TUI does), so an assertion expecting it to clear was wrong |
 | Grid phase 3 | Face atlases (bold/italic), underline variants, `special` colours, `grid_colour_spec` | A declared `@font-face` is not a loaded one: canvas substituted the regular face until `document.fonts.load('bold ...')` resolved, so "bold" text was not bold. `capturePage()` also invents ghost glyphs (compositor), while `readPixels` is clean — screenshots are not evidence, pixels are |
 | Grid is the default | `run-all.js` runs every engine spec with `PHEDIT_UI=grid`; the chrome specs assert cells; `wrap`/`scroll`/`resize` specs deleted (Neovim owns those) and their coverage moved into the grid specs | Two specs that "passed" in buffer mode were asserting state the grid path no longer produces (`statusLabel`, `cmdline.pos`, local `scroll`): the suite had been validating the path we intend to delete. `render`/`perf` now pin line mode explicitly, and the perf tier needs re-pointing at the grid in phase 6 |
+| Config and safe mode | `PHEDIT_USER_CONFIG` / `PHEDIT_NVIM_ARGS` / `PHEDIT_STARTUP_TIMEOUT_MS`; a non-default config is probed headless before the real engine spawns; `customization_spec` + `safemode_spec` | A second engine spawned into Electron right after a SIGKILLed one exited with code 1 and no stderr (twice, and not in Node), so the fallback became a pre-flight probe instead of spawn-kill-spawn. Also: `:echomsg` through `nvim_command` does not redraw, and a displayed message is cleared by the next redraw - so the notice is `nvim_echo` after the UI has settled |
 | Theme and syntax | `src/theme.js`: Tokyo Night Storm as a highlight set plus `syntax on`/`filetype on`, applied when `g:colors_name` is nil; `theme_spec` asserts group colours, the terminal ANSI palette, and the ink pixels of a comment/keyword/string | A stock instance has `syntax` and `filetype` off, so the grid looked like plain text; and the palette only reached `Normal`, so everything else was stock Neovim. The pixel check then found that `reset()` dropped the highlight table on restart - invisible to text snapshots |
 | Keys and paste | Ctrl goes to Neovim (only Cmd is intercepted for font size); paste is a bracketed `nvim_paste`; six pendings promoted to passing tests | The pending machinery paid for itself: it reported "marked pending but now passes" for every one of them the moment the fix landed, so the promotion was mechanical rather than a memory test. Two of my own new assertions were wrong in the usual way: `expect({mode:'c'})` matched the pre-key frame, and the grid row is rstripped (`:set ` arrives as `:set`) |
 | Grid phase 5 | `terminal_spec`: shell output, `term://` statusline, `-- TERMINAL --`, ANSI colours resolved to red/green cells | Leaving terminal mode by key needs CTRL-\ CTRL-N, so the ctrl-key gap also strands you in a terminal (the working exit is `exit` + `:q!`) |
@@ -51,7 +52,7 @@ npm test                       # lint + unit + rpc + engine
   lint         63 files                                          PASS
   test/unit    67 tests   ~100 ms    no Electron, no nvim        PASS
   test/rpc     34 tests    ~4 s      real nvim, no Electron      PASS
-  test/engine  20 files   132 pass, 0 pending, 10 tier-gated     PASS
+  test/engine  22 files   139 pass, 0 pending, 10 tier-gated     PASS
 npm run test:render  (PIXEL_TEST=1)   8 + 5 assertions, 2 goldens, 1 pending   PASS
 npm run test:perf    (PERF_TEST=1)    echo p50 1.8 ms / p95 2.9 ms PASS
 npm run test:editor                   13 checks                 PASS
@@ -92,7 +93,7 @@ architecture (architecture B in docs/nvim-rpc.md) does not exist yet.
 | 5 | `test/render` — atlas/quad/pixel invariants, goldens | done (6 assertions) |
 | 6 | CI + lint + remaining docs | done |
 | 7 | Grid UI (`ext_linegrid`): line numbers, `~`, statusline, mode line, colours, terminal | done (see [grid-ui.md](grid-ui.md)) |
-| 8 | Customisation: forward every key, mouse through Neovim, user config + safe mode, plugin surfaces | active: keys and mouse done; config switch next (see [customization.md](customization.md)) |
+| 8 | Customisation: forward every key, mouse through Neovim, user config + safe mode, plugin surfaces | active: keys, mouse, config + safe mode done; plugin surfaces next (see [customization.md](customization.md)) |
 
 ### 2b. `test/rpc`
 
@@ -189,14 +190,13 @@ documented in the module so the next person does not rediscover it.
 
 ## Next three tasks
 
-1. **Commit the work.** Everything since `00e45ea` is uncommitted: the split,
-   the harness, the grid UI, the theme. AGENTS.md asks for focused commits, so
-   split it as: harness + engine specs, `src/` split + unit/rpc tiers, grid
-   phase 1-2 (fixtures, model, drawing), grid phases 3-6 (attributes, mouse,
-   terminal, cleanup), theme + keys, docs. Acceptance: `git log` reads as a
-   history, not one dump.
+1. **Plugin surfaces** (customisation item 3). `ext_popupmenu` first, then
+   `ext_multigrid` for floats and splits - that is what `telescope`,
+   `fzf-lua`, `noice`, LSP floats and `vim.ui.select` need. Acceptance: a
+   fixture completion menu and a floating window render with correct colours
+   and geometry, asserted from cells.
 
-2. **Config switch + safe mode** ([customization.md](customization.md) item 2).
+2. **Startup measurement** ([customization.md](customization.md) item 2).
    Drop `-u NONE` on request (`PHEDIT_NVIM_ARGS` or a settings file), keep the
    UI-first attach, time out startup with a visible fallback, and measure config
    startup separately from keystroke latency (a plugin-heavy config is the user's

@@ -30,6 +30,14 @@ const MAY_QUIT = new Set(LAST);
 // Neovim always runs the grid UI now (the buffer path is gone), so specs need
 // no flag. `render_spec` tests the *renderer's line drawing*, which is the
 // built-in editor's path: it runs without NVIM and seeds the editor directly.
+//
+// The customisation specs launch the engine the way a configured user would:
+// `PHEDIT_NVIM_ARGS` points nvim at a fixture init.lua, and the safe-mode spec
+// shortens the startup deadline.
+const INIT_FIXTURES = {
+  'customization_spec.js': 'light.lua',
+  'safemode_spec.js': 'heavy.lua',
+};
 
 const specs = fs.readdirSync(specsDir)
   .filter((name) => name.endsWith('_spec.js'))
@@ -47,8 +55,13 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'phedit-run-')
 
 function runSpec(spec) {
   return new Promise((resolve) => {
+    const fixture = INIT_FIXTURES[spec];
     const env = {
       ...process.env,
+      PHEDIT_NVIM_ARGS: fixture
+        ? `-n -u ${path.join(root, 'test/fixtures/init', fixture)} -i NONE`
+        : '',
+      PHEDIT_STARTUP_TIMEOUT_MS: spec === 'safemode_spec.js' ? '1200' : '',
       PHEDIT_TEST: path.join(__dirname, 'run.js'),
       PHEDIT_SPEC: path.join(specsDir, spec),
       // A document per process; individual tests create their own via clear().
