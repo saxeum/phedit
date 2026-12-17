@@ -195,6 +195,20 @@ before touching the engine, the renderer or the test harness.
     58 in Ghostty, because `LINE_HEIGHT_EM = 1.45` against the font's own 1.002 em
     and 1.75 em margins. Fixing two constants and one `titleBarStyle` changes more
     of the screen than any rasteriser work.
+29d. Driving Ghostty from a script, verified: on macOS `ghostty` cannot be run as
+    a terminal from the shell ("launching the terminal emulator from the CLI is
+    not supported"), but `open -na Ghostty.app --args --config-default-files=false
+    --font-size=22 --window-width=58 --window-height=36 --window-padding-x=0
+    --window-decoration=none --command=/tmp/run.sh` does deliver every flag (the
+    process command line shows them). Two traps: `window-width/height` are in
+    *cells* and the app **restored five saved windows** from state, ignoring the
+    requested geometry until `--window-save-state=never`; and `screencapture -l
+    <id>` answers `could not create image from window` until the *harness process*
+    holds Screen Recording permission. Window ids come from
+    `CGWindowListCopyWindowInfo` (a 20-line Swift helper, no Accessibility
+    permission needed) - listing works, capturing needs the permission. The `rex`
+    CLI would drive panes more cleanly but is not installed here (`rex` not on
+    `PATH`; the app is built on `swift-ghostty`, the same renderer).
 29c. Measure the reference's *arguments*, then its pixels. The 22 px font size in
     Ghostty and the 52 px in phedit turned out to be the same em; comparing the
     screenshots without first solving `cellW = 0.5 em`, `x-height = 0.4375 em`

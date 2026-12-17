@@ -191,19 +191,28 @@ documented in the module so the next person does not rediscover it.
 
 ## Next three tasks
 
-1. **Native layout parity** ([native-parity.md](native-parity.md) findings 1-3).
+1. **The parity harness** ([parity-harness.md](parity-harness.md)). A
+   `parity_spec` that pins the geometry contract (`cellW == advance`,
+   `lineH == round(ascent+descent)`, zero margins, `cols x rows` derived from the
+   window) against a reference `nvim --clean` over RPC, then `npm run parity`
+   with a CoreText reference rasteriser for the pixel gates, and the Ghostty/file
+   drivers behind the Screen Recording permission. Acceptance: the harness
+   reproduces the `native-parity.md` table on its own, and its P1 gates are the
+   tests that fixes 1-3 turn green.
+
+2. **Native layout parity** ([native-parity.md](native-parity.md) findings 1-3).
    Line height from the font metrics (`ascent + descent`, 1.0 em) instead of
    `LINE_HEIGHT_EM = 1.45`; margins in cells and defaulting to 0; a native title
    bar with the buffer name, which also removes the reason for the 2.2 em top
    margin. Acceptance: at `1505x1912` the grid is 58x36 like the reference, the
    same README wraps on the same words, and `win.getTitle()` names the file.
 
-2. **Glyph weight** (finding 4). 2x supersampled atlas tiles first (133% -> 115%
+3. **Glyph weight** (finding 4). 2x supersampled atlas tiles first (133% -> 115%
    of the outline area), then decide on an exact-coverage rasteriser. The
    `pending` in `render_spec` is the gate; keystroke latency must not move.
    Acceptance: ink within 5% of the outline area, canvas equality still 0.
 
-3. **Plugin surfaces** ([customization.md](customization.md) item 3).
+4. **Plugin surfaces** ([customization.md](customization.md) item 3).
    `ext_popupmenu` for completion, then `ext_multigrid` for floats and splits
    (`telescope`, `fzf-lua`, `noice`, LSP floats, `vim.ui.select`). Acceptance: a
    fixture completion menu and a floating window render with correct colours and
