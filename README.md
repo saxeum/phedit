@@ -1,8 +1,8 @@
 # phedit
 
-A minimal Electron app that renders text with **WebGL 2** in **Monofur Nerd Font
-Mono**, using the **Tokyo Night Storm** palette (`#24283b` background, `#c0caf5`
-foreground).
+A minimal Electron app: an editable text box rendered with **WebGL 2** in
+**Monofur Nerd Font Mono**, using the **Tokyo Night Storm** palette (`#24283b`
+background, `#c0caf5` foreground).
 
 ```bash
 npm install
@@ -11,10 +11,22 @@ npm start
 
 ## Controls
 
+Just start typing; there is no DOM text field, the canvas *is* the text box.
+
 | Keys | Action |
 | --- | --- |
-| `Cmd/Ctrl` `+` / `-` | font size |
-| `Cmd/Ctrl` `0` | reset to 16 px |
+| printable keys | insert (emoji and nerd font icons included) |
+| `Enter` | new line |
+| `Tab` | indent (4 spaces) |
+| `Backspace` / `Delete` | delete backwards / forwards, joining lines at the edges |
+| `Left` / `Right` | move, crossing line boundaries |
+| `Up` / `Down` | move by visual line, keeping the column (soft wrap aware) |
+| `Home` / `End` | start / end of line |
+| click | place the caret |
+| `Cmd/Ctrl` `V` | paste (tabs expanded, CRLF normalised) |
+| `Cmd/Ctrl` `+` / `-` / `0` | font size / reset |
+
+The caret blinks at 530 ms and only while the window has focus.
 
 ## How the quality is achieved
 
@@ -55,13 +67,21 @@ Trade-off: the atlas is tied to one font size (that is what makes it sharp).
 Changing the size discards it and re-rasterises lazily; a document with many
 thousands of distinct glyphs at many sizes would want an LRU instead.
 
-## Layout model
+## Editing model
 
-Text is laid out on a character grid: advance from the font itself
-(`measureText('M')`), line height `1.45em`, baselines snapped to whole device
-pixels, one quad per glyph. Grapheme iteration is by code point, so Nerd Font
-icons in the supplementary private use area (e.g. `U+F0219`) occupy exactly one
-cell instead of being split into lone surrogates.
+The buffer is a list of lines, all positions counted in **code points**, never
+UTF-16 units: nerd font icons in the supplementary private use area (e.g.
+`U+F0219`) are one character and one cell, not a pair of lone surrogates.
+Layout soft-wraps into visual lines (breaking at spaces, preserving leading
+whitespace), and the caret maps between buffer coordinates and wrapped rows, so
+`Up`/`Down`, clicking and scrolling all agree with what is on screen. Tabs are
+expanded to four spaces on the way in, which keeps the buffer a plain character
+grid. New lines scroll the view; only whole lines are drawn, so nothing is ever
+clipped.
+
+Not implemented (deliberately, this is a renderer demo rather than an editor):
+selection, undo/redo, and colour emoji (the atlas stores coverage only, so emoji
+appear as monochrome silhouettes from the fallback font).
 
 ## Files
 
@@ -74,14 +94,16 @@ cell instead of being split into lone surrogates.
 | `tools/zoom.js` | crop + nearest-neighbour upscale a screenshot, for pixel inspection |
 | `tools/cmap.js` | dump the font's cmap / check codepoint coverage |
 | `tools/shotpage.js` | screenshot an arbitrary HTML page |
+| `tools/editortest.js` | assertion checks for editing and navigation |
+| `tools/typetest.js` | type a script by synthetic key events, then screenshot |
+| `tools/scrolltest.js` | long buffer: scroll, wrap and caret placement |
 
 Dev knobs: `DEBUG=1 npm start` forwards renderer console output and prints font
 metrics; `SHOT=/tmp/x.png npm start` renders, captures a screenshot and quits.
 `ZOOM=0.75` overrides the starting font size.
 
-## Changing the content or palette
+## Changing the palette or typeface
 
-- Text: `CONTENT` in `renderer.js`.
 - Palette: `BG` / `FG` at the top of `renderer.js` (also `backgroundColor` in
   `main.js` and `index.html`, so the window does not flash white on launch).
 - Typeface: drop a TTF into `fonts/`, then update the `@font-face` in

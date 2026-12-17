@@ -9,35 +9,18 @@ const FONT_FAMILY = 'Monofur NFM';
 // Tokyo Night "storm".
 const BG = [0x24 / 255, 0x28 / 255, 0x3b / 255];       // #24283b
 const FG = [0xc0 / 255, 0xca / 255, 0xf5 / 255, 1.0];  // #c0caf5
+const PLACEHOLDER_COLOR = [FG[0], FG[1], FG[2], 0.35];
 
 const BASE_FONT_PX = 16;   // CSS px at zoom 1
 const LINE_HEIGHT_EM = 1.45;
-const MARGIN_LEFT_EM = 1.75;
-const MARGIN_TOP_EM = 2.2;
+const MARGIN_X_EM = 1.75;
+const MARGIN_Y_EM = 2.2;
 const ATLAS_SIZE = 2048;
+const CARET_BLINK_MS = 530;
+const TAB_SPACES = 4;
+const PLACEHOLDER = 'type something...';
 
 const DEBUG = new URLSearchParams(location.search).has('debug');
-
-const CONTENT = [
-  'monofur nerd font mono / webgl2 / tokyo night storm',
-  '',
-  'The quick brown fox jumps over the lazy dog.',
-  'THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789',
-  '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
-  '',
-  'fn render(gl: &Gl, dpr: f32) -> Result<(), Error> {',
-  '    // glyphs are rasterised once at device resolution, packed',
-  '    // into an atlas, then blitted 1:1 at the exact pen position',
-  '    let atlas = Atlas::build(FONT, dpr)?;',
-  '    for line in &self.lines { atlas.draw(line)?; }',
-  '    Ok(())',
-  '}',
-  '',
-  '\u2501\u2501\u2501 \u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588 \u2591\u2592\u2593\u2588 \u250c\u2500\u252c\u2500\u2510 \u2713 \u2717 \u2192 \u2190 \u2191 \u2193',
-  '\u2801\u2802\u2804\u2830\u2880\u2820\u2810\u2808 \u{f0219} \u{f0622} \u{f0105} \u{f06e8} \u{f121} \u{f1617}',
-  '',
-  'cmd +/- to change size, cmd 0 to reset',
-];
 
 // ---------------------------------------------------------------------------
 // Shaders
@@ -110,6 +93,7 @@ class GlyphAtlas {
 
     // Monospace advance derived from the font itself, not a CSS guess.
     this.advance = measureCtx.measureText('M').width;
+    this.capHeight = measureCtx.measureText('H').actualBoundingBoxAscent;
 
     const fm = measureCtx.measureText('Mg\u00c5|');
     this.ascent = fm.fontBoundingBoxAscent;
@@ -118,11 +102,6 @@ class GlyphAtlas {
     this.size = ATLAS_SIZE;
     this.glyphs = new Map();
     this.advances = new Map();
-
-    // Shelf packer state.
-    this._shelfX = 0;
-    this._shelfY = 0;
-    this._shelfH = 0;
 
     this.texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
@@ -136,6 +115,16 @@ class GlyphAtlas {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+
+    // One reserved opaque texel serves as the source for solid fills (caret).
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE,
+                     new Uint8Array([255, 255, 255, 255]));
+    this.whiteUV = 0.5 / this.size;
+
+    // Shelf packer state; x starts past the reserved texel.
+    this._shelfX = 2;
+    this._shelfY = 0;
+    this._shelfH = 1;
   }
 
   dispose() {
@@ -239,6 +228,92 @@ class GlyphAtlas {
 }
 
 // ---------------------------------------------------------------------------
+// Editor state (pure data, all indices are code points, not UTF-16 units)
+// ---------------------------------------------------------------------------
+
+class Editor {
+  constructor() {
+    this.lines = [''];
+    this.row = 0;
+    this.col = 0;
+    this.scroll = 0;   // first visible *visual* line
+    this.wantVCol = -1; // preferred visual column while moving up/down
+  }
+
+  codePoints(row = this.row) {
+    return Array.from(this.lines[row]);
+  }
+
+  insertText(text) {
+    // Tabs are expanded on the way in: the buffer stays a plain character
+    // grid, so the soft-wrap and cursor mappings need no tab special cases.
+    const parts = text.replace(/\r\n?/g, '\n').replace(/\t/g, ' '.repeat(TAB_SPACES)).split('\n');
+    const cps = this.codePoints();
+    const head = cps.slice(0, this.col);
+    const tail = cps.slice(this.col);
+    const first = Array.from(parts[0]);
+
+    if (parts.length === 1) {
+      this.lines[this.row] = head.concat(first, tail).join('');
+      this.col = head.length + first.length;
+    } else {
+      const merged = [head.concat(first).join('')];
+      for (let i = 1; i < parts.length - 1; i++) merged.push(parts[i]);
+      merged.push(Array.from(parts[parts.length - 1]).concat(tail).join(''));
+      this.lines.splice(this.row, 1, ...merged);
+      this.row += parts.length - 1;
+      this.col = Array.from(parts[parts.length - 1]).length;
+    }
+    this.wantVCol = -1;
+  }
+
+  backspace() {
+    if (this.col > 0) {
+      const cps = this.codePoints();
+      cps.splice(this.col - 1, 1);
+      this.lines[this.row] = cps.join('');
+      this.col -= 1;
+    } else if (this.row > 0) {
+      const prev = this.codePoints(this.row - 1);
+      this.lines.splice(this.row - 1, 2, this.lines[this.row - 1] + this.lines[this.row]);
+      this.row -= 1;
+      this.col = prev.length;
+    }
+    this.wantVCol = -1;
+  }
+
+  deleteForward() {
+    const cps = this.codePoints();
+    if (this.col < cps.length) {
+      cps.splice(this.col, 1);
+      this.lines[this.row] = cps.join('');
+    } else if (this.row < this.lines.length - 1) {
+      this.lines.splice(this.row, 2, this.lines[this.row] + this.lines[this.row + 1]);
+    }
+    this.wantVCol = -1;
+  }
+
+  moveLeft() {
+    if (this.col > 0) this.col -= 1;
+    else if (this.row > 0) { this.row -= 1; this.col = this.codePoints().length; }
+    this.wantVCol = -1;
+  }
+
+  moveRight() {
+    if (this.col < this.codePoints().length) this.col += 1;
+    else if (this.row < this.lines.length - 1) { this.row += 1; this.col = 0; }
+    this.wantVCol = -1;
+  }
+
+  moveToLineStart() { this.col = 0; this.wantVCol = -1; }
+  moveToLineEnd() { this.col = this.codePoints().length; this.wantVCol = -1; }
+
+  isEmpty() {
+    return this.lines.length === 1 && this.lines[0].length === 0;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
 
@@ -283,7 +358,7 @@ class TextRenderer {
     this.instanceData = new Float32Array(0);
     this.instanceCount = 0;
 
-    // Base attribute state (the VAO is created once and never changes).
+    // Attribute state lives in one VAO and never changes.
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
@@ -305,41 +380,56 @@ class TextRenderer {
     // ?zoom=<n> is a dev knob (also handy for screenshots).
     const zoomParam = Number(new URLSearchParams(location.search).get('zoom'));
     this.zoom = Number.isFinite(zoomParam) && zoomParam > 0 ? zoomParam : 1;
+
+    this.editor = new Editor();
     this.dpr = 0;
     this.fontPx = 0;
     this.cellW = 0;
     this.lineH = 0;
     this.atlas = null;
+    this.layout = null;
     this.dirty = true;
 
-    this._onResize = () => { this.dirty = true; };
-    window.addEventListener('resize', this._onResize);
-    window.addEventListener('keydown', (e) => this._onKey(e));
+    this.caretBase = performance.now();
+    this.caretPhase = 0;
+    this.focused = document.hasFocus();
 
-    canvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
+    window.addEventListener('resize', () => this.invalidate());
+    window.addEventListener('keydown', (e) => this._onKeyDown(e));
+    window.addEventListener('paste', (e) => this._onPaste(e));
+    window.addEventListener('compositionstart', () => { this.composing = true; });
+    window.addEventListener('compositionend', (e) => {
+      this.composing = false;
+      if (!e.data) return;
+      this._ensureScene();
+      this.editor.insertText(e.data);
+      this.invalidate();
     });
+    window.addEventListener('focus', () => { this.focused = true; this.invalidate(); });
+    window.addEventListener('blur', () => { this.focused = false; this.invalidate(); });
+    canvas.addEventListener('pointerdown', (e) => this._onPointerDown(e));
+
+    canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
     // All GPU state is gone; the cheapest correct recovery is a reload.
     canvas.addEventListener('webglcontextrestored', () => location.reload());
   }
 
-  _onKey(e) {
-    if (!(e.metaKey || e.ctrlKey)) return;
-    const key = e.key;
-    if (key === '=' || key === '+') this.setZoom(this.zoom * 1.1);
-    else if (key === '-' || key === '_') this.setZoom(this.zoom / 1.1);
-    else if (key === '0') this.setZoom(1);
-    else return;
-    e.preventDefault();
+  invalidate() {
+    this.layout = null;
+    this.dirty = true;
+    this.caretBase = performance.now();
+    this.caretPhase = 0;
   }
 
   setZoom(z) {
     this.zoom = Math.min(4, Math.max(0.5, z));
     this.fontPx = 0; // force re-rasterisation
-    this.dirty = true;
+    this.invalidate();
   }
 
-  /** Recreate canvas backing store + metrics when DPR or zoom changed. */
+  // -- metrics ------------------------------------------------------------
+
+  /** Recreate canvas backing store + atlas when DPR or zoom changed. */
   _syncSurface() {
     const dpr = window.devicePixelRatio || 1;
     const cssW = this.canvas.clientWidth || window.innerWidth;
@@ -368,8 +458,189 @@ class TextRenderer {
         `ascent=${this.atlas.ascent.toFixed(2)} descent=${this.atlas.descent.toFixed(2)} ` +
         `lineH=${this.lineH}`);
     }
-    this.dirty = true;
+    this.invalidate();
   }
+
+  /** Soft-wrap the buffer into visual lines. Cheap enough to do eagerly. */
+  _computeLayout() {
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    const marginX = Math.round(this.fontPx * MARGIN_X_EM);
+    const marginY = Math.round(this.fontPx * MARGIN_Y_EM);
+    const maxCols = Math.max(1, Math.floor((width - marginX * 2) / this.cellW));
+    const lineH = this.lineH;
+
+    // Centre the glyph band inside each line box.
+    const baselineOffset = Math.round(this.atlas.ascent +
+      (lineH - (this.atlas.ascent + this.atlas.descent)) / 2);
+
+    const segs = [];
+    let totalCodePoints = 0;
+    const all = this.editor.lines;
+    for (let row = 0; row < all.length; row++) {
+      const cps = Array.from(all[row]);
+      totalCodePoints += cps.length;
+      if (cps.length === 0) {
+        segs.push({ row, from: 0, to: 0, cps: [] });
+        continue;
+      }
+      let from = 0;
+      while (from < cps.length) {
+        if (cps.length - from <= maxCols) {
+          segs.push({ row, from, to: cps.length, cps: cps.slice(from) });
+          break;
+        }
+        // Break at the last space/tab inside the line, else hard break.
+        let cut = from + maxCols;
+        for (let i = from + maxCols - 1; i > from; i--) {
+          if (cps[i] === ' ' || cps[i] === '\t') { cut = i + 1; break; }
+        }
+        segs.push({ row, from, to: cut, cps: cps.slice(from, cut) });
+        from = cut;
+      }
+    }
+
+    // Only rows whose whole line box fits are shown, so nothing is clipped and
+    // the caret can never be drawn past the bottom edge.
+    const firstBaseline = marginY + baselineOffset;
+    const visibleRows = Math.max(1, Math.floor((height - marginY * 2) / lineH));
+
+    const maxScroll = Math.max(0, segs.length - visibleRows);
+    this.editor.scroll = Math.min(Math.max(0, this.editor.scroll), maxScroll);
+
+    this.layout = {
+      segs, maxCols, marginX, marginY, lineH, baselineOffset,
+      visibleRows, firstBaseline, totalCodePoints,
+    };
+
+    this._scrollCursorIntoView();
+  }
+
+  _ensureScene() {
+    this._syncSurface();
+    if (!this.layout) this._computeLayout();
+  }
+
+  // -- cursor <-> visual line mapping -------------------------------------
+
+  _visualPos() {
+    const { segs } = this.layout;
+    const { row, col } = this.editor;
+    let found = -1;
+    let lastOfRow = -1;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (s.row !== row) continue;
+      lastOfRow = i;
+      if (found < 0 && col < s.to) found = i;
+      if (s.to === s.from && col === s.from && found < 0) found = i;
+    }
+    if (found < 0) found = lastOfRow < 0 ? 0 : lastOfRow;
+    return { vrow: found, vcol: col - segs[found].from };
+  }
+
+  _setVisual(vrow, vcol) {
+    const { segs } = this.layout;
+    const i = Math.min(Math.max(0, vrow), segs.length - 1);
+    const s = segs[i];
+    this.editor.row = s.row;
+    this.editor.col = s.from + Math.min(Math.max(0, vcol), s.to - s.from);
+  }
+
+  _scrollCursorIntoView() {
+    const { visibleRows } = this.layout;
+    const { vrow } = this._visualPos();
+    const maxScroll = Math.max(0, this.layout.segs.length - visibleRows);
+    let scroll = this.editor.scroll;
+    if (vrow < scroll) scroll = vrow;
+    if (vrow >= scroll + visibleRows) scroll = vrow - visibleRows + 1;
+    this.editor.scroll = Math.min(Math.max(0, scroll), maxScroll);
+  }
+
+  // -- input --------------------------------------------------------------
+
+  _onKeyDown(e) {
+    const meta = e.metaKey || e.ctrlKey;
+    if (this.composing) return; // the IME owns the keyboard until it commits
+
+    // Our own font-size shortcuts win over the (removed) default menu.
+    switch (meta ? e.key : '') {
+      case '=': case '+': this.setZoom(this.zoom * 1.1); e.preventDefault(); return;
+      case '-': case '_': this.setZoom(this.zoom / 1.1); e.preventDefault(); return;
+      case '0': this.setZoom(1); e.preventDefault(); return;
+      default: break;
+    }
+    if (meta) return; // copy/cut/paste are handled by the paste event
+
+    this._ensureScene();
+    const ed = this.editor;
+    let handled = true;
+
+    switch (e.key) {
+      case 'ArrowLeft': ed.moveLeft(); break;
+      case 'ArrowRight': ed.moveRight(); break;
+      case 'ArrowUp': {
+        const vp = this._visualPos();
+        const want = ed.wantVCol >= 0 ? ed.wantVCol : vp.vcol;
+        ed.wantVCol = want;
+        this._setVisual(vp.vrow - 1, want);
+        break;
+      }
+      case 'ArrowDown': {
+        const vp = this._visualPos();
+        const want = ed.wantVCol >= 0 ? ed.wantVCol : vp.vcol;
+        ed.wantVCol = want;
+        this._setVisual(vp.vrow + 1, want);
+        break;
+      }
+      case 'Home': ed.moveToLineStart(); break;
+      case 'End': ed.moveToLineEnd(); break;
+      case 'Backspace': ed.backspace(); break;
+      case 'Delete': ed.deleteForward(); break;
+      case 'Enter': ed.insertText('\n'); break;
+      case 'Tab': ed.insertText(' '.repeat(TAB_SPACES)); break;
+      default: {
+        // Printable characters. e.key is one *code point*, which may be two
+        // UTF-16 units (emoji, nerd font icons).
+        if (Array.from(e.key).length === 1) ed.insertText(e.key);
+        else handled = false;
+        break;
+      }
+    }
+
+    if (!handled) return;
+    e.preventDefault();
+    this.invalidate();
+  }
+
+  _onPaste(e) {
+    const text = e.clipboardData && e.clipboardData.getData('text/plain');
+    if (!text) return;
+    this._ensureScene();
+    this.editor.insertText(text);
+    this.invalidate();
+    e.preventDefault();
+  }
+
+  _onPointerDown(e) {
+    this._ensureScene();
+    const rect = this.canvas.getBoundingClientRect();
+    const scale = rect.width ? this.canvas.width / rect.width : 1;
+    const x = (e.clientX - rect.left) * scale;
+    const y = (e.clientY - rect.top) * scale;
+    const { marginX, marginY, lineH, segs } = this.layout;
+
+    const vrow = Math.min(Math.max(0, this.editor.scroll + Math.floor((y - marginY) / lineH)),
+                          segs.length - 1);
+    const cells = Math.max(0, Math.round((x - marginX) / this.cellW));
+    const seg = segs[vrow];
+    this.editor.row = seg.row;
+    this.editor.col = this._codePointAt(seg, cells);
+    this.editor.wantVCol = -1;
+    this.invalidate();
+  }
+
+  // -- draw ---------------------------------------------------------------
 
   _pushGlyph(x, y, g, color) {
     if (this.instanceCount >= this.instanceCapacity) return; // defensive
@@ -390,113 +661,138 @@ class TextRenderer {
     this.instanceCount++;
   }
 
-  _wrap(maxCols) {
-    // Everything is counted in code points, never UTF-16 units: nerd font
-    // icons live in the supplementary plane and are two units wide as JS
-    // strings but exactly one cell wide on screen.
-    const cols = (s) => Array.from(s).length;
-    const out = [];
-    for (const raw of CONTENT) {
-      if (cols(raw) <= maxCols) { out.push(raw); continue; }
-      // Greedy word wrap, preserving the original indentation.
-      let indent = raw.match(/^ */)[0].length;
-      indent = Math.min(indent, Math.floor(maxCols / 4));
-      let line = '';
-      for (const word of raw.slice(indent).split(' ')) {
-        const candidate = line ? `${line} ${word}` : word;
-        if (indent + cols(candidate) <= maxCols) {
-          line = candidate;
-        } else {
-          if (line) out.push(' '.repeat(indent) + line);
-          line = word;
-        }
-      }
-      out.push(' '.repeat(indent) + line);
-    }
-    return out;
+  /** Solid rectangle, sourced from the atlas's reserved white texel. */
+  _pushRect(x, y, w, h, color) {
+    if (this.instanceCount >= this.instanceCapacity) return;
+    const d = this.instanceData;
+    const u = this.atlas.whiteUV;
+    let i = this.instanceCount * FLOATS_PER_INSTANCE;
+    d[i++] = x;
+    d[i++] = y;
+    d[i++] = w;
+    d[i++] = h;
+    d[i++] = u; d[i++] = u; d[i++] = u; d[i++] = u;
+    d[i++] = color[0];
+    d[i++] = color[1];
+    d[i++] = color[2];
+    d[i++] = color[3];
+    this.instanceCount++;
   }
 
-  _layout() {
+  /** How many cells a code point occupies (1 for monofur, 2 for wide CJK). */
+  _spanOf(ch) {
+    return Math.max(1, Math.round(this.atlas.advanceOf(ch) / this.cellW));
+  }
+
+  /** Visual column (in cells) of code-point index `col` inside `seg`. */
+  _columnOf(seg, col) {
+    const n = Math.min(Math.max(col - seg.from, 0), seg.cps.length);
+    let cells = 0;
+    for (let i = 0; i < n; i++) cells += this._spanOf(seg.cps[i]);
+    return cells;
+  }
+
+  /** Inverse of _columnOf: code-point index under a visual column. */
+  _codePointAt(seg, cells) {
+    if (cells <= 0) return seg.from;
+    let acc = 0;
+    for (let i = 0; i < seg.cps.length; i++) {
+      const span = this._spanOf(seg.cps[i]);
+      if (cells < acc + span) return seg.from + i;
+      acc += span;
+    }
+    return seg.to;
+  }
+
+  _drawLine(y, cps, colOffset, color) {
+    const atlas = this.atlas;
+    const marginX = this.layout.marginX;
+    let cells = colOffset;
+    for (let i = 0; i < cps.length; i++) {
+      const ch = cps[i];
+      const span = this._spanOf(ch);
+      const penX = marginX + cells * this.cellW;
+
+      // True pen position, split into an integer origin plus a quarter-pixel
+      // phase: even spacing, no blur, no glyph squeezed into a rounded cell.
+      let origin = Math.floor(penX);
+      let sub = Math.round((penX - origin) * 4);
+      if (sub === 4) { sub = 0; origin += 1; }
+
+      if (ch !== ' ') {
+        const g = atlas.get(ch, sub);
+        if (g) this._pushGlyph(origin, y, g, color);
+      }
+      cells += span;
+    }
+  }
+
+  render() {
+    this._ensureScene();
+    if (!this.dirty) return;
+    this.dirty = false;
+
     const gl = this.gl;
     const atlas = this.atlas;
+    const L = this.layout;
+    const ed = this.editor;
     const width = this.canvas.width;
     const height = this.canvas.height;
 
-    const marginX = Math.round(this.fontPx * MARGIN_LEFT_EM);
-    const marginY = Math.round(this.fontPx * MARGIN_TOP_EM);
-    const maxCols = Math.max(1, Math.floor((width - marginX * 2) / this.cellW));
-    const lines = this._wrap(maxCols);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.clearColor(BG[0], BG[1], BG[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // Centre the baseline band inside each line box.
-    const baselineOffset = Math.round(this.atlas.ascent +
-      (this.lineH - (atlas.ascent + atlas.descent)) / 2);
-
-    this.instanceCount = 0;
-    // Exact upper bound: one instance per code point on screen.
-    let maxInstances = 1;
-    for (const l of lines) maxInstances += Array.from(l).length;
+    // Capacity: every visible code point plus the caret and placeholder.
+    let maxInstances = 8;
+    for (const s of L.segs) maxInstances += s.cps.length;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
     if (this.instanceCapacity < maxInstances) {
       this.instanceCapacity = maxInstances;
       this.instanceData = new Float32Array(maxInstances * FLOATS_PER_INSTANCE);
       gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
     }
+    this.instanceCount = 0;
 
-    for (let row = 0; row < lines.length; row++) {
-      const baseline = marginY + row * this.lineH + baselineOffset;
-      if (baseline > height) break;
-      const line = lines[row];
-      let col = 0;
-      for (const ch of line) {
-        const span = Math.max(1, Math.round(atlas.advanceOf(ch) / this.cellW));
-        if (ch === ' ') { col += span; continue; }
-
-        // True pen position, then split into an integer origin plus a
-        // quarter-pixel phase. Even spacing, no blur, no glyph is squeezed
-        // into a rounded cell.
-        const penX = marginX + col * this.cellW;
-        let origin = Math.floor(penX);
-        let sub = Math.round((penX - origin) * 4);
-        if (sub === 4) { sub = 0; origin += 1; }
-
-        const g = atlas.get(ch, sub);
-        if (g) this._pushGlyph(origin, baseline, g, FG);
-        col += span;
-      }
+    for (let k = 0; k < L.visibleRows && ed.scroll + k < L.segs.length; k++) {
+      const y = L.firstBaseline + k * L.lineH;
+      this._drawLine(y, L.segs[ed.scroll + k].cps, 0, FG);
     }
 
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.instanceData, 0,
-                     this.instanceCount * FLOATS_PER_INSTANCE);
-  }
+    if (ed.isEmpty()) {
+      this._drawLine(L.firstBaseline, Array.from(PLACEHOLDER), 0, PLACEHOLDER_COLOR);
+    }
 
-  render() {
-    this._syncSurface();
-    if (!this.dirty) return;
-    this.dirty = false;
+    // Caret: 1 CSS px bar, blinking, only while the window has focus.
+    if (this.focused && this.caretPhase === 0) {
+      const { vrow } = this._visualPos();
+      const baseline = L.firstBaseline + (vrow - ed.scroll) * L.lineH;
+      const barW = Math.max(1, Math.round(this.dpr));
+      const top = Math.round(baseline - atlas.capHeight);
+      const barH = Math.round(atlas.capHeight + atlas.descent);
+      const cells = this._columnOf(L.segs[vrow], ed.col);
+      const x = Math.round(L.marginX + cells * this.cellW);
+      this._pushRect(x, top, barW, barH, FG);
+    }
 
-    const gl = this.gl;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
-    gl.viewport(0, 0, w, h);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.CULL_FACE);
-    gl.clearColor(BG[0], BG[1], BG[2], 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (this.instanceCount > 0) {
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, atlas.texture);
+      gl.uniform1i(this.uAtlas, 0);
+      gl.uniform2f(this.uViewport, width, height);
 
-    this._layout();
-    if (this.instanceCount === 0) return;
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.instanceData, 0,
+                       this.instanceCount * FLOATS_PER_INSTANCE);
 
-    gl.useProgram(this.program);
-    gl.bindVertexArray(this.vao);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.atlas.texture);
-    gl.uniform1i(this.uAtlas, 0);
-    gl.uniform2f(this.uViewport, w, h);
-
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.instanceCount);
-    gl.bindVertexArray(null);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.instanceCount);
+      gl.bindVertexArray(null);
+    }
   }
 }
 
@@ -518,14 +814,24 @@ async function boot() {
     if (dpr !== lastDpr) {
       lastDpr = dpr;
       renderer.fontPx = 0; // DPR changed: rebuild the atlas
-      renderer.dirty = true;
+      renderer.invalidate();
     }
+
+    if (renderer.focused) {
+      const now = performance.now();
+      const phase = Math.floor((now - renderer.caretBase) / CARET_BLINK_MS) % 2;
+      if (phase !== renderer.caretPhase) {
+        renderer.caretPhase = phase;
+        renderer.dirty = true;
+      }
+    }
+
     renderer.render();
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
 
-  // Expose for debugging from devtools only.
+  // Exposed for debugging from devtools only.
   window.__textRenderer = renderer;
 }
 
