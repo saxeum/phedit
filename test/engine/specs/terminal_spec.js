@@ -82,6 +82,42 @@ module.exports = ({
       void at;
     });
 
+    it('draws a caret in terminal mode, not a dark block on the dark background', async () => {
+      // mode_info's attr_id for terminal mode is TermCursor, which is `reverse`:
+      // painting the block in its *foreground* drew a dark block on the dark
+      // background, i.e. no caret at all. The block must use the attribute's
+      // background. (The pixel read forces focus so the blink gate is not the
+      // confounder.)
+      await openTerminal();
+      const colours = await js(`(() => {
+        const r = window.__textRenderer;
+        r.focused = true; r.caretPhase = 0;
+        r.invalidate(); r.render();
+        const L = r.layout;
+        const { row, col } = r.source.state.cursor;
+        const x = Math.round(L.marginX + col * r.cellW);
+        const top = Math.round(L.firstBaseline + row * L.lineH - r.atlas.capHeight);
+        const w = Math.round(r.cellW);
+        const h = Math.round(r.atlas.capHeight + r.atlas.descent);
+        const px = window.__phedit.pixels(x, r.canvas.height - (top + h), w, h);
+        const counts = new Map();
+        for (let i = 0; i < px.data.length; i += 4) {
+          const key = [px.data[i], px.data[i + 1], px.data[i + 2]].join(',');
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
+        const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+        const bg = r.source.state.highlights.defaults().bg;
+        return {
+          dominant: sorted[0] && sorted[0][0],
+          share: sorted[0] && sorted[0][1] / (px.data.length / 4),
+          background: [bg >> 16 & 0xff, bg >> 8 & 0xff, bg & 0xff].join(','),
+        };
+      })()`);
+      ok(colours.dominant !== colours.background,
+        `the caret cell is not the background colour: ${JSON.stringify(colours)}`);
+      ok(colours.share > 0.9, `and it is a solid block: ${JSON.stringify(colours)}`);
+    });
+
     it('exits the shell, then quits normally', async () => {
       await openTerminal();
       // Leaving terminal-job mode by key needs CTRL-\ CTRL-N, and ctrl keys do

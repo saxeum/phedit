@@ -126,6 +126,14 @@ vim.api.nvim_create_autocmd({ 'BufEnter', 'BufReadPost' }, {
 })
 
 push_state()
+
+-- '-u NONE' turns plugins off as well, so the *bundled* runtime plugins never
+-- load and ':e .' has no file navigator (netrw). Enable them the way '--clean'
+-- does: runtime plugins, no user config, no user plugin dirs beyond 'runtimepath'.
+if not vim.o.loadplugins then
+  vim.o.loadplugins = true
+  vim.cmd('runtime! plugin/**/*.vim')
+end
 `;
 
 /** Concatenate the [attr, text] chunk lists used by the UI protocol. */

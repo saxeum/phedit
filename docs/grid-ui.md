@@ -532,6 +532,17 @@ Also done:
   and the `nvim:ui`/`nvim:set-cursor` channels are gone.
 * `npm run nvim` is now the grid UI (the `nvim:grid` alias was removed).
 
+**No caret in a terminal, no navigator, tab completion (reported):** three
+separate things. The caret was a real bug: `mode_info.attr_id` was applied
+inverted, and `TermCursor` is `reverse`, so the block was painted in the dark
+background - present in the snapshot, invisible on screen (`terminal_spec` now
+reads the pixels). The navigator was real too, but not where it looked: `-u NONE`
+also disables plugins, so netrw never loaded; runtime plugins now load as
+`--clean` does, and `:Explore` works (`customization_spec`). `:e .` gives an empty
+buffer in plain Neovim as well, so that is not ours to "fix". Tab completion
+already worked (`:e <Tab>` completes to `:e AGENTS.md` with the candidates in the
+wildmenu row); there was no test, and now there is.
+
 **Bold/italic rendered as garbage (reported from a screenshot):** `_renderGrid`
 built one instance buffer and bound **one** texture - the regular atlas - for the
 whole frame, while bold/italic glyphs carried UVs into *their own* atlases. Every

@@ -159,6 +159,21 @@ before touching the engine, the renderer or the test harness.
     the pre-turn state to the post-turn state. It took a terminal flood from 384
     line pushes to 4.
 
+## Caret and runtime plugins
+
+28c. `mode_info.attr_id` is the cursor's *own* attribute: the block is its
+    `background` and the glyph its `foreground`. Inverted, terminal mode
+    (TermCursor is `reverse`) painted a dark block on the dark background - a
+    caret that was present in the snapshot and invisible on screen. Pixel reads
+    are the only way to see that.
+28d. `-u NONE` disables *plugins* as well as config, so the bundled runtime
+    plugins (netrw, matchit, ...) never load: `:Explore` does not exist. Enable
+    them the way `--clean` does (`'loadplugins'` + `runtime! plugin/**/*.vim`).
+28e. `:e .` does **not** open netrw - not in phedit, and not in plain
+    `nvim --clean` (verified with `:e .`, `:e /tmp`, `:e ~`). `:Explore` is the
+    navigator. When a report says "no file navigator", check what the reference
+    nvim does before writing code.
+
 ## Config, probes and messages
 
 28. A second engine spawned into Electron right after a SIGKILLed one exited on

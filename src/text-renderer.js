@@ -713,22 +713,33 @@
         const cell = grid.cells(cursor.row)[cursor.col] || { text: ' ', hlId: 0 };
         const cellAttrs = hl.resolve(cell.hlId);
         const attr = style.attrId ? hl.resolve(style.attrId) : null;
-        const fg = attr && attr.bg >= 0 ? rgb(attr.bg) : rgb(cellAttrs.bg >= 0 ? cellAttrs.bg : normalBg);
-        const colour = attr && attr.fg >= 0 ? rgb(attr.fg) : rgb(cellAttrs.fg >= 0 ? cellAttrs.fg : normalFg);
+        // `mode_info.attr_id` is the cursor's own attribute: paint the block in
+        // its background and the glyph in its foreground. (Inverted, a terminal
+        // cursor - TermCursor is `reverse` - painted a dark block on the dark
+        // background, i.e. no caret at all.) attr_id 0 means "swap the cell".
+        let blockColour;
+        let glyphColour;
+        if (attr) {
+          blockColour = rgb(attr.bg >= 0 ? attr.bg : normalBg);
+          glyphColour = rgb(attr.fg >= 0 ? attr.fg : normalFg);
+        } else {
+          blockColour = rgb(cellAttrs.fg >= 0 ? cellAttrs.fg : normalFg);
+          glyphColour = rgb(cellAttrs.bg >= 0 ? cellAttrs.bg : normalBg);
+        }
 
         if (style.shape === 'vertical') {
           const pct = style.percentage || 25;
           this._pushBatchRect(rects, Math.round(penX), top,
-            Math.max(1, Math.round(this.cellW * pct / 100)), barH, colour);
+            Math.max(1, Math.round(this.cellW * pct / 100)), barH, blockColour);
         } else if (style.shape === 'horizontal') {
           const pct = style.percentage || 20;
           const h = Math.max(1, Math.round(this.lineH * pct / 100));
           this._pushBatchRect(rects, Math.round(penX), Math.round(top + barH - h),
-            Math.round(this.cellW), h, colour);
+            Math.round(this.cellW), h, blockColour);
         } else {
-          this._pushBatchRect(rects, Math.round(penX), top, Math.round(this.cellW), barH, colour);
+          this._pushBatchRect(rects, Math.round(penX), top, Math.round(this.cellW), barH, blockColour);
           if (cell.text && cell.text !== ' ') {
-            this._drawBatchChar(cell.text, penX, baseline, fg, this._faceOf(cellAttrs));
+            this._drawBatchChar(cell.text, penX, baseline, glyphColour, this._faceOf(cellAttrs));
           }
         }
       }
