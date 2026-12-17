@@ -127,8 +127,13 @@ Pixel checks read the **drawing buffer** (`gl.readPixels`), never
 `capturePage()`: the compositor invents ghost glyphs in screenshots (see
 `docs/learnings.md`), so a screenshot is not evidence. Goldens are the one
 exception and are recorded with that in mind.
-Goldens were recorded on macOS with Chromium 39; re-record with
-`npm run test:golden` if the renderer changes on purpose.
+Goldens were recorded on macOS with Chromium 39, at device pixel ratio 2 (the
+render job pins that with `PHEDIT_DSF=2`). They are a recording of **one
+geometry**, so on a machine whose window or dpr cannot reproduce it - a CI runner
+with a smaller screen - the comparison reports that instead of failing: the
+other pixel invariants (canvas equality, ink-vs-outline, palette-only, zoom) are
+what gate such a machine. Re-record with `npm run test:golden` if the renderer
+changes on purpose.
 
 ## Perf tier
 

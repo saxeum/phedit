@@ -116,6 +116,11 @@ module.exports = ({
 
       const probe = await js(`(() => {
         const r = window.__textRenderer;
+        // The block caret inverts the cell it sits on. Parking it on an empty row
+        // is not enough on a machine where focus or timing differs (a CI runner
+        // sampled the caret's own fill), so switch the caret off for the
+        // comparison: its drawing has its own tests.
+        r.focused = false;
         const L = r.layout;
         const cellW = r.cellW;
         const lineH = r.lineH;
@@ -203,9 +208,12 @@ module.exports = ({
             fg: attrs.fg, bg: attrs.bg, maxDiff, differing, where, pixels: w * h });
         };
 
+        r.invalidate();
+        r.render();
         compare(0, 1);   // bold, red on black
         compare(1, 1);   // italic, green on the palette background
         compare(0, 0);   // the plain space before it
+        r.focused = true;
         // Underlines are not compared against the canvas here: the reference
         // would have to draw the underline rect too. Their attributes and
         // pixels are asserted above instead.
