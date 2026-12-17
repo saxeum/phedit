@@ -6,8 +6,29 @@ background, `#c0caf5` foreground).
 
 ```bash
 npm install
-npm start
+npm start          # built-in editor
+npm run nvim       # Neovim (headless, over msgpack-rpc) as the editing engine
 ```
+
+## Engines
+
+Two interchangeable text sources sit behind the same renderer:
+
+| | built-in editor | Neovim engine (`npm run nvim`) |
+| --- | --- | --- |
+| Text, undo, registers, ex commands | `Editor` in `renderer.js` | `nvim --embed`, driven over msgpack-rpc |
+| Wrap, scroll, caret, drawing | phedit | phedit |
+| Needs | nothing | an `nvim` binary (`NVIM_BIN=/path/to/nvim` to override) |
+
+The Neovim path gives real modal editing — operators, counts, macros, registers,
+undo trees, `:%s`, `:e`/`:w`, search, plugins — while keeping this renderer's
+pixel-exact output. The caret is a bar in insert-like modes and a block otherwise,
+and the bottom line shows the mode and buffer name.
+
+How it is wired (and the traps involved: `--embed` silently not processing input
+without an attached UI, the 0.11 Lua `on_lines` signature, byte-vs-cell columns,
+the `neovim` JS client swallowing `console`) is written up in
+[docs/nvim-rpc.md](docs/nvim-rpc.md), with measurements.
 
 ## Controls
 
@@ -25,6 +46,10 @@ Just start typing; there is no DOM text field, the canvas *is* the text box.
 | click | place the caret |
 | `Cmd/Ctrl` `V` | paste (tabs expanded, CRLF normalised) |
 | `Cmd/Ctrl` `+` / `-` / `0` | font size / reset |
+
+With `npm run nvim` the same keys go to Neovim instead (so `:` commands, `dd`,
+`ciw`, macros, `u`/`Ctrl-r`, … all work), and only the font-size shortcuts stay
+local.
 
 The caret blinks at 530 ms and only while the window has focus.
 
@@ -87,8 +112,12 @@ appear as monochrome silhouettes from the fallback font).
 
 | Path | Purpose |
 | --- | --- |
-| `main.js` | window, colour profile / LCD-text switches, menu |
-| `renderer.js` | glyph atlas, layout, WebGL 2 instanced renderer |
+| `main.js` | window, colour profile / LCD-text switches, menu, IPC bridge |
+| `renderer.js` | glyph atlas, layout, WebGL 2 renderer, editor, nvim source |
+| `nvim-rpc.js` | ~100-line msgpack-rpc client (requests/notifications) |
+| `nvim-backend.js` | spawns `nvim --embed`, Lua push wiring, input/resize/cursor |
+| `preload.js` | sandboxed `contextBridge` API for the Neovim engine |
+| `docs/nvim-rpc.md` | investigation notes and measurements for the Neovim engine |
 | `index.html` | `@font-face` for the bundled TTF, canvas |
 | `fonts/` | Monofur Nerd Font Mono (regular, bold, italic) |
 | `tools/zoom.js` | crop + nearest-neighbour upscale a screenshot, for pixel inspection |
@@ -97,10 +126,15 @@ appear as monochrome silhouettes from the fallback font).
 | `tools/editortest.js` | assertion checks for editing and navigation |
 | `tools/typetest.js` | type a script by synthetic key events, then screenshot |
 | `tools/scrolltest.js` | long buffer: scroll, wrap and caret placement |
+| `tools/nvimtest.js` | end-to-end assertions against the real app with Neovim |
+| `tools/nvim-probe.js` | standalone probes of the RPC protocol (no Electron) |
 
 Dev knobs: `DEBUG=1 npm start` forwards renderer console output and prints font
 metrics; `SHOT=/tmp/x.png npm start` renders, captures a screenshot and quits.
 `ZOOM=0.75` overrides the starting font size.
+
+Tests: `npm run test:editor` (built-in editor) and `npm run nvimtest` (Neovim
+engine, drives the real window with synthetic keys).
 
 ## Changing the palette or typeface
 

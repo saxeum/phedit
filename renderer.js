@@ -10,6 +10,8 @@ const FONT_FAMILY = 'Monofur NFM';
 const BG = [0x24 / 255, 0x28 / 255, 0x3b / 255];       // #24283b
 const FG = [0xc0 / 255, 0xca / 255, 0xf5 / 255, 1.0];  // #c0caf5
 const PLACEHOLDER_COLOR = [FG[0], FG[1], FG[2], 0.35];
+const STATUS_COLOR = [FG[0], FG[1], FG[2], 0.55];
+const BG_COLOR = [BG[0], BG[1], BG[2], 1.0];
 
 const BASE_FONT_PX = 16;   // CSS px at zoom 1
 const LINE_HEIGHT_EM = 1.45;
@@ -314,13 +316,152 @@ class Editor {
 }
 
 // ---------------------------------------------------------------------------
+// Neovim source: the same view interface, backed by msgpack-rpc
+// docs/nvim-rpc.md explains the protocol details.
+// ---------------------------------------------------------------------------
+
+const SPECIAL_KEYS = {
+  Enter: 'CR', Tab: 'Tab', Backspace: 'BS', Escape: 'Esc', Delete: 'Del',
+  ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
+  Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+  Insert: 'Insert',
+};
+
+const MODE_LABELS = {
+  n: 'NORMAL', no: 'NORMAL', nov: 'NORMAL', noV: 'NORMAL', niI: 'NORMAL', niR: 'NORMAL',
+  i: 'INSERT', ic: 'INSERT', ix: 'INSERT',
+  R: 'REPLACE', Rc: 'REPLACE', Rx: 'REPLACE',
+  v: 'VISUAL', V: 'V-LINE', '\u0016': 'V-BLOCK',
+  s: 'SELECT', S: 'S-LINE', '\u0013': 'S-BLOCK',
+  c: 'COMMAND', cv: 'COMMAND', ce: 'COMMAND',
+  t: 'TERMINAL',
+};
+
+/** Translate a DOM keydown into Nvim's key notation. */
+function toNvimKeys(e) {
+  const mods = [];
+  if (e.metaKey) mods.push('D');
+  if (e.ctrlKey) mods.push('C');
+  if (e.altKey) mods.push('A');
+
+  const special = SPECIAL_KEYS[e.key];
+  if (special) {
+    if (e.shiftKey) mods.push('S');
+    return `<${mods.map((m) => `${m}-`).join('')}${special}>`;
+  }
+  if (Array.from(e.key).length !== 1) return null;
+
+  const ch = e.key === '<' ? '<lt>' : e.key;
+  if (mods.length === 0) return ch;
+  // Ctrl/Cmd/Alt + printable: the shift is already baked into e.key.
+  const base = e.key.length === 1 ? e.key : e.key;
+  return `<${mods.map((m) => `${m}-`).join('')}${base}>`;
+}
+
+class NvimSource {
+  /** @param {{input:Function,setCursor:Function,reload:Function,resize:Function,onLines:Function,onState:Function,onReset:Function}} api */
+  constructor(api) {
+    this.api = api;
+    this.lines = [''];
+    this.row = 0;          // 0-based, our own coordinates (code points)
+    this.col = 0;
+    this.byteCol = 0;
+    this.mode = 'n';
+    this.name = '';
+    this.modified = false;
+    this.scroll = 0;
+    this.wantVCol = -1;
+    this.encoder = new TextEncoder();
+    this.decoder = new TextDecoder();
+  }
+
+  get isEmpty() { return false; }
+
+  /** Insert-like modes get a thin bar, the rest a terminal-style block. */
+  get cursorStyle() {
+    const m = this.mode;
+    return m === 'i' || m === 'ic' || m === 'ix' || m === 'R' || m === 'Rc' || m === 'Rx'
+      ? 'bar' : 'block';
+  }
+
+  get statusLabel() {
+    const label = MODE_LABELS[this.mode] || this.mode.toUpperCase();
+    const name = this.name ? this.name.replace(/.*\//, '') : '[No Name]';
+    return ` ${label} ${this.modified ? '+' : ''} ${name} `;
+  }
+
+  /** Code-unit prefix of `line` holding `byteCol` bytes -> code point count. */
+  cpIndex(line, byteCol) {
+    if (!byteCol) return 0;
+    const bytes = this.encoder.encode(line);
+    if (byteCol >= bytes.length) return Array.from(line).length;
+    return Array.from(this.decoder.decode(bytes.subarray(0, byteCol))).length;
+  }
+
+  byteOffset(line, cpCol) {
+    if (!cpCol) return 0;
+    return this.encoder.encode(Array.from(line).slice(0, cpCol).join('')).length;
+  }
+
+  handleKey(e) {
+    const keys = toNvimKeys(e);
+    if (!keys) return false;
+    this.api.input(keys);
+    return true;
+  }
+
+  /** Renderer tells us the visible grid; nvim uses it for wrap/textwidth. */
+  noteGrid(cols, rows) {
+    if (cols === this.gridCols && rows === this.gridRows) return;
+    this.gridCols = cols;
+    this.gridRows = rows;
+    this.api.resize(cols, rows);
+  }
+
+  setCursorAt(row, cpCol) {
+    const line = this.lines[row] || '';
+    this.api.setCursor(row, this.byteOffset(line, cpCol));
+  }
+
+  applyDelta(delta) {
+    if (!delta || !Array.isArray(delta.data)) return; // nothing usable: keep view
+    // nvim's on_lines reports the *old* range [first, last) plus the new lines
+    // that replace it, so the delete count is last - first (new_last is the end
+    // of the new range and must not be used here).
+    const { first, last, data } = delta;
+    const next = this.lines.slice();
+    next.splice(first, Math.max(0, last - first), ...data);
+    if (next.length === 0) next.push('');
+    this.lines = next;
+  }
+
+  applyState(state) {
+    if (!state) return;
+    if (typeof state.mode === 'string') this.mode = state.mode;
+    if (typeof state.name === 'string') this.name = state.name;
+    if (typeof state.modified === 'boolean') this.modified = state.modified;
+    if (typeof state.row === 'number' && state.row >= 1) {
+      this.row = Math.min(state.row - 1, this.lines.length - 1);
+    }
+    if (typeof state.col === 'number') {
+      this.byteCol = state.col;
+      this.col = this.cpIndex(this.lines[this.row] || '', state.col);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Renderer
 // ---------------------------------------------------------------------------
 
 const FLOATS_PER_INSTANCE = 12;
 
 class TextRenderer {
-  constructor(canvas) {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {Editor|NvimSource} [source] text source; a local Editor by default
+   */
+  constructor(canvas, source) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', {
       alpha: false,
@@ -381,7 +522,7 @@ class TextRenderer {
     const zoomParam = Number(new URLSearchParams(location.search).get('zoom'));
     this.zoom = Number.isFinite(zoomParam) && zoomParam > 0 ? zoomParam : 1;
 
-    this.editor = new Editor();
+    this.source = source || new Editor();
     this.dpr = 0;
     this.fontPx = 0;
     this.cellW = 0;
@@ -402,7 +543,7 @@ class TextRenderer {
       this.composing = false;
       if (!e.data) return;
       this._ensureScene();
-      this.editor.insertText(e.data);
+      if (this.source.insertText) this.source.insertText(e.data);
       this.invalidate();
     });
     window.addEventListener('focus', () => { this.focused = true; this.invalidate(); });
@@ -476,7 +617,7 @@ class TextRenderer {
 
     const segs = [];
     let totalCodePoints = 0;
-    const all = this.editor.lines;
+    const all = this.source.lines;
     for (let row = 0; row < all.length; row++) {
       const cps = Array.from(all[row]);
       totalCodePoints += cps.length;
@@ -506,7 +647,7 @@ class TextRenderer {
     const visibleRows = Math.max(1, Math.floor((height - marginY * 2) / lineH));
 
     const maxScroll = Math.max(0, segs.length - visibleRows);
-    this.editor.scroll = Math.min(Math.max(0, this.editor.scroll), maxScroll);
+    this.source.scroll = Math.min(Math.max(0, this.source.scroll), maxScroll);
 
     this.layout = {
       segs, maxCols, marginX, marginY, lineH, baselineOffset,
@@ -525,7 +666,7 @@ class TextRenderer {
 
   _visualPos() {
     const { segs } = this.layout;
-    const { row, col } = this.editor;
+    const { row, col } = this.source;
     let found = -1;
     let lastOfRow = -1;
     for (let i = 0; i < segs.length; i++) {
@@ -543,18 +684,18 @@ class TextRenderer {
     const { segs } = this.layout;
     const i = Math.min(Math.max(0, vrow), segs.length - 1);
     const s = segs[i];
-    this.editor.row = s.row;
-    this.editor.col = s.from + Math.min(Math.max(0, vcol), s.to - s.from);
+    this.source.row = s.row;
+    this.source.col = s.from + Math.min(Math.max(0, vcol), s.to - s.from);
   }
 
   _scrollCursorIntoView() {
     const { visibleRows } = this.layout;
     const { vrow } = this._visualPos();
     const maxScroll = Math.max(0, this.layout.segs.length - visibleRows);
-    let scroll = this.editor.scroll;
+    let scroll = this.source.scroll;
     if (vrow < scroll) scroll = vrow;
     if (vrow >= scroll + visibleRows) scroll = vrow - visibleRows + 1;
-    this.editor.scroll = Math.min(Math.max(0, scroll), maxScroll);
+    this.source.scroll = Math.min(Math.max(0, scroll), maxScroll);
   }
 
   // -- input --------------------------------------------------------------
@@ -573,7 +714,16 @@ class TextRenderer {
     if (meta) return; // copy/cut/paste are handled by the paste event
 
     this._ensureScene();
-    const ed = this.editor;
+    const ed = this.source;
+
+    if (!ed.insertText) {
+      // Remote source (Neovim): forward the key and let the engine decide.
+      if (!ed.handleKey(e)) return;
+      e.preventDefault();
+      this.invalidate();
+      return;
+    }
+
     let handled = true;
 
     switch (e.key) {
@@ -617,7 +767,7 @@ class TextRenderer {
     const text = e.clipboardData && e.clipboardData.getData('text/plain');
     if (!text) return;
     this._ensureScene();
-    this.editor.insertText(text);
+    if (this.source.insertText) this.source.insertText(text);
     this.invalidate();
     e.preventDefault();
   }
@@ -630,13 +780,15 @@ class TextRenderer {
     const y = (e.clientY - rect.top) * scale;
     const { marginX, marginY, lineH, segs } = this.layout;
 
-    const vrow = Math.min(Math.max(0, this.editor.scroll + Math.floor((y - marginY) / lineH)),
+    const vrow = Math.min(Math.max(0, this.source.scroll + Math.floor((y - marginY) / lineH)),
                           segs.length - 1);
     const cells = Math.max(0, Math.round((x - marginX) / this.cellW));
     const seg = segs[vrow];
-    this.editor.row = seg.row;
-    this.editor.col = this._codePointAt(seg, cells);
-    this.editor.wantVCol = -1;
+    const col = this._codePointAt(seg, cells);
+    this.source.row = seg.row;
+    this.source.col = col;
+    this.source.wantVCol = -1;
+    if (this.source.setCursorAt) this.source.setCursorAt(seg.row, col);
     this.invalidate();
   }
 
@@ -704,38 +856,38 @@ class TextRenderer {
     return seg.to;
   }
 
+  /** One glyph at an exact pen position, placed by quarter-pixel phase. */
+  _drawChar(ch, penX, baseline, color) {
+    if (ch === ' ') return;
+    let origin = Math.floor(penX);
+    let sub = Math.round((penX - origin) * 4);
+    if (sub === 4) { sub = 0; origin += 1; }
+    const g = this.atlas.get(ch, sub);
+    if (g) this._pushGlyph(origin, baseline, g, color);
+  }
+
   _drawLine(y, cps, colOffset, color) {
-    const atlas = this.atlas;
     const marginX = this.layout.marginX;
     let cells = colOffset;
     for (let i = 0; i < cps.length; i++) {
       const ch = cps[i];
       const span = this._spanOf(ch);
-      const penX = marginX + cells * this.cellW;
-
-      // True pen position, split into an integer origin plus a quarter-pixel
-      // phase: even spacing, no blur, no glyph squeezed into a rounded cell.
-      let origin = Math.floor(penX);
-      let sub = Math.round((penX - origin) * 4);
-      if (sub === 4) { sub = 0; origin += 1; }
-
-      if (ch !== ' ') {
-        const g = atlas.get(ch, sub);
-        if (g) this._pushGlyph(origin, y, g, color);
-      }
+      this._drawChar(ch, marginX + cells * this.cellW, y, color);
       cells += span;
     }
   }
 
   render() {
     this._ensureScene();
+    const L = this.layout;
+    const ed = this.source;
+    // Keep a remote engine's idea of the grid in sync with what we draw.
+    if (ed.noteGrid) ed.noteGrid(L.maxCols, L.visibleRows);
     if (!this.dirty) return;
     this.dirty = false;
 
     const gl = this.gl;
     const atlas = this.atlas;
-    const L = this.layout;
-    const ed = this.editor;
     const width = this.canvas.width;
     const height = this.canvas.height;
 
@@ -745,8 +897,8 @@ class TextRenderer {
     gl.clearColor(BG[0], BG[1], BG[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // Capacity: every visible code point plus the caret and placeholder.
-    let maxInstances = 8;
+    // Capacity: every code point plus caret, placeholder and status line.
+    let maxInstances = 96;
     for (const s of L.segs) maxInstances += s.cps.length;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
     if (this.instanceCapacity < maxInstances) {
@@ -761,20 +913,36 @@ class TextRenderer {
       this._drawLine(y, L.segs[ed.scroll + k].cps, 0, FG);
     }
 
-    if (ed.isEmpty()) {
+    if (ed.isEmpty && ed.isEmpty()) {
       this._drawLine(L.firstBaseline, Array.from(PLACEHOLDER), 0, PLACEHOLDER_COLOR);
     }
 
-    // Caret: 1 CSS px bar, blinking, only while the window has focus.
+    // Status line (engine mode + buffer name), drawn in the bottom margin.
+    if (ed.statusLabel) {
+      const statusBaseline = height - Math.round(this.fontPx * 0.45);
+      this._drawLine(statusBaseline, Array.from(ed.statusLabel), 0, STATUS_COLOR);
+    }
+
+    // Caret: thin bar in insert-like modes, solid block otherwise.
     if (this.focused && this.caretPhase === 0) {
       const { vrow } = this._visualPos();
       const baseline = L.firstBaseline + (vrow - ed.scroll) * L.lineH;
-      const barW = Math.max(1, Math.round(this.dpr));
+      const cells = this._columnOf(L.segs[vrow], ed.col);
+      const penX = L.marginX + cells * this.cellW;
+      const x = Math.round(penX);
       const top = Math.round(baseline - atlas.capHeight);
       const barH = Math.round(atlas.capHeight + atlas.descent);
-      const cells = this._columnOf(L.segs[vrow], ed.col);
-      const x = Math.round(L.marginX + cells * this.cellW);
-      this._pushRect(x, top, barW, barH, FG);
+
+      if (ed.cursorStyle === 'block') {
+        this._pushRect(x, top, Math.round(this.cellW), barH, FG);
+        const seg = L.segs[vrow];
+        const idx = ed.col - seg.from;
+        if (idx >= 0 && idx < seg.cps.length) {
+          this._drawChar(seg.cps[idx], penX, baseline, BG_COLOR);
+        }
+      } else {
+        this._pushRect(x, top, Math.max(1, Math.round(this.dpr)), barH, FG);
+      }
     }
 
     if (this.instanceCount > 0) {
@@ -800,14 +968,68 @@ class TextRenderer {
 // Boot
 // ---------------------------------------------------------------------------
 
+/** Start headless nvim and hand the renderer a remote text source. */
+async function connectNvim(renderer) {
+  renderer._ensureScene();
+  const L = renderer.layout;
+  const cols = Math.max(1, L.maxCols);
+  const rows = Math.max(1, L.visibleRows);
+
+  const started = await window.nvimApi.start(cols, rows);
+  if (!started || !started.ok) {
+    throw new Error(started && started.reason ? started.reason : 'nvim:start failed');
+  }
+
+  const src = new NvimSource(window.nvimApi);
+  src.lines = started.lines && started.lines.length ? started.lines : [''];
+  src.gridCols = cols;
+  src.gridRows = rows;
+  src.applyState(started.state);
+
+  window.nvimApi.onLines((delta) => {
+    src.applyDelta(delta);
+    renderer.invalidate();
+  });
+  window.nvimApi.onState((state) => {
+    src.applyState(state);
+    renderer.invalidate();
+  });
+  window.nvimApi.onReset((payload) => {
+    if (!payload) return;
+    src.lines = payload.lines && payload.lines.length ? payload.lines : [''];
+    src.applyState(payload.state);
+    renderer.invalidate();
+  });
+  window.nvimApi.onExit((reason) => {
+    src.name = `nvim: ${reason || 'exited'}`;
+    renderer.invalidate();
+  });
+
+  renderer.source = src;
+  renderer.invalidate();
+  window.__boot = 'ready';
+  console.log(`engine: ${started.engine}`);
+  return src;
+}
+
 async function boot() {
+  window.__boot = 'start';
   const canvas = document.getElementById('screen');
   // Make sure the webfont is decoded before measuring or rasterising.
   await document.fonts.load(`${BASE_FONT_PX}px "${FONT_FAMILY}"`);
   await document.fonts.ready;
+  window.__boot = 'fonts-ready';
 
   const renderer = new TextRenderer(canvas);
   let lastDpr = window.devicePixelRatio || 1;
+
+  window.__boot = 'renderer-ready';
+  const engine = new URLSearchParams(location.search).get('engine');
+  if (engine === 'nvim' && window.nvimApi) {
+    await connectNvim(renderer).catch((err) => {
+      console.warn('nvim engine unavailable, using the built-in editor:', err && err.message);
+    });
+  }
 
   const frame = () => {
     const dpr = window.devicePixelRatio || 1;

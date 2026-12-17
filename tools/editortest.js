@@ -12,7 +12,7 @@ app.whenReady().then(async () => {
 
   const failures = await win.webContents.executeJavaScript(`(() => {
     const r = window.__textRenderer;
-    const ed = () => r.editor;
+    const ed = () => r.source; // local Editor when no engine is attached
     const key = (k) => { r._onKeyDown({ key: k, preventDefault() {} }); };
     const type = (s) => { for (const ch of s) key(ch); };
     const reset = (s = '') => { ed().lines = s ? s.split('\\n') : ['']; ed().row = 0; ed().col = 0; ed().scroll = 0; r.invalidate(); };

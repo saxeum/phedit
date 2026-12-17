@@ -1,0 +1,195 @@
+# Using Neovim as the editing engine over msgpack-rpc
+
+Investigation notes, measured on macOS 26 / Electron 39 / Neovim 0.11.3
+(`/opt/homebrew/bin/nvim`) with [neovim/node-client](https://github.com/neovim/node-client)
+`neovim@5.5.0` (the open source Node client for the RPC interface).
+
+## TL;DR
+
+It works, and it is fast. Two viable architectures:
+
+| | A. Buffer engine (implemented, `NVIM=1 npm start`) | B. External UI (`ext_linegrid`) |
+| --- | --- | --- |
+| Who owns text, modes, undo, registers, ex commands | Nvim | Nvim |
+| Who owns wrapping, scrolling, caret, drawing | phedit | Nvim (phedit becomes a cell-grid renderer) |
+| Data to phedit | line deltas + cursor/mode pushes | `grid_line` cell runs + `hl_attr_define` + `grid_scroll` |
+| Effort | ~250 lines, reuses the existing renderer | 500-1000 lines, new protocol layer |
+| Gets you | real vim editing now | real vim *look*: syntax colours, cmdline, popupmenu, statusline |
+
+Recommended path: **A now, B later** if you want nvim's visual output. A is what is
+wired up in this repo.
+
+## Getting a headless nvim to actually process keys
+
+This is the single most important gotcha, and it is not obvious from the docs:
+
+| Launch | `nvim_input()` | `nvim_feedkeys(keys, 'x')` | `nvim_get_mode()` |
+| --- | --- | --- | --- |
+| `nvim --embed`, no UI attached | **silently queued forever** | works | **hangs forever** |
+| `nvim --embed` + `nvim_ui_attach` | works | works | works |
+| `nvim --headless --listen <socket>` | works | works | works |
+
+With `--embed` and no UI, Nvim's main loop never consumes the typeahead, so the
+buffer never changes and the channel looks fine (other requests still answer —
+the channel is not dead, input just never runs). `--headless --listen` and any
+attached UI both drive the loop properly.
+
+Consequences:
+
+- Attach a UI even if you never read a single redraw event. The app attaches a
+  full `ext_linegrid` UI sized to the visible grid: it unblocks input *and* makes
+  `columns`/`lines` match what we render (so `wrap`, `textwidth`, statuslines and
+  plugin layout behave sanely), and `nvim_ui_try_resize` on window resize just works.
+- `nvim_ui_detach` puts you back in the broken state. Do not detach.
+- Fallback if you really cannot attach a UI: drive keys with
+  `nvim_feedkeys(keys, 'x', false)` (mode `x` = execute until typeahead is empty).
+
+Other findings:
+
+- A fresh `--embed` instance starts with an **unloaded** buffer: `nvim_get_current_buf`
+  reports the buffer, but `nvim_buf_get_lines` returns `[]` and `nvim_buf_attach`
+  does nothing useful. Run `:enew` (or open a file) first.
+- `nvim_get_mode` is a blocking request. It only works when Nvim is idle waiting for
+  input, which is why it hangs in the no-UI case above. Prefer push events
+  (`ModeChanged` autocmd) over polling.
+
+## Measured cost
+
+| Operation | Time |
+| --- | --- |
+| `--embed` spawn → `nvim_get_api_info` resolved | 13 ms |
+| round-trip (`nvim_eval '1+1'`), sequential | 0.031 ms |
+| 500 pipelined requests | 2.5 ms |
+| `nvim_input` round trip | 54 µs |
+| keystroke → first redraw batch (UI path) | 0.19 ms avg, 1.06 ms max |
+| keystroke → `CursorMoved` push (autocmd → rpcnotify) | 0.12 ms avg, 0.45 ms max |
+| full `nvim_buf_get_lines` of 2000 lines | 2.7 ms |
+| one-time Lua wiring (attach + autocmds) | 1.2 ms |
+
+Everything an editor does per keystroke costs well under a millisecond; the
+renderer remains the slow part.
+
+## How deltas reach phedit
+
+`nvim_buf_attach` from Lua is the only way to get callbacks (the RPC API rejects
+`on_lines`/`on_detach`), and the Lua signature in 0.11 is **not** the documented
+"linedata" one:
+
+```
+on_lines("lines", buf, changedtick, firstline, lastline, new_lastline, old_byte_size)
+```
+
+The new text is *not* passed; fetch it inside the callback:
+`nvim_buf_get_lines(buf, firstline, new_lastline, false)`. (Getting this wrong is
+easy: `linedata` is a number, so `#linedata` errors with
+"attempt to get length of local 'linedata' (a number value)".)
+
+Then `vim.rpcnotify(chan, 'phedit:lines', {...})` pushes it to us:
+
+```lua
+local function on_lines(_, b, tick, first, last, new_last)
+  local data = vim.api.nvim_buf_get_lines(b, first, new_last, false)
+  vim.rpcnotify(chan, 'phedit:lines',
+    { tick = tick, first = first, last = last, new_last = new_last, data = data })
+end
+vim.api.nvim_buf_attach(buf, false, { on_lines = on_lines })
+```
+
+Cursor, mode, modified flag and file name have no push API, so install autocmds
+(`CursorMoved`, `CursorMovedI`, `ModeChanged`, `TextChanged`, `TextChangedI`,
+`BufEnter`) that `rpcnotify` a state object. `BufEnter` also re-attaches when the
+user opens another file (`:e other.txt`).
+
+One trap in applying the delta: the old range is `[firstline, lastline)` and the
+**delete count is `lastline - firstline`**. `new_lastline` is the end of the *new*
+range, not a count — using it as the delete count makes deletions no-ops (the app
+had exactly that bug for an afternoon; `tools/nvimtest.js` caught it because `dd`
+left the buffer unchanged).
+
+## Client library notes (and why this app ships its own 100-line client)
+
+`neovim` (node-client, `neovim@5.5.0`) is the reference client and everything in
+this document was first verified through it (see `tools/nvim-probe.js`). It has
+three sharp edges for an embedded app:
+
+1. **It replaces the global `console`.** `require('neovim')` routes `console.*`
+   into a winston logger whose default transport is silent — every log in the
+   Electron main process vanishes after the import, and a program that "hangs" is
+   often just a program that stopped talking. Saving the original console methods
+   and re-assigning them works, **but** the patch is re-applied later: `Base.js`
+   does `this.logger = logger || getLogger()`, so constructing any typed API
+   object (Buffer, Window, …) re-runs the setup. Restoring once is not enough.
+2. **`attach()` ignores a top-level `logger`.** It reads `options.logger`
+   (`attach({ proc })` + `{ options: { logger } }`), and the fallback is the
+   global-patching winston logger above. This cost an hour of chasing a phantom
+   deadlock.
+3. **Buffer events are intercepted.** `nvim_buf_lines_event` notifications are
+   routed to per-`Buffer` emitters, never to `client.on('notification')`, so a
+   generic listener sees nothing. Pushing from Lua with a custom method name
+   (`phedit:lines`) sidesteps it and gives one uniform push path for lines and
+   state.
+4. It pulls in `winston` (plus deps) for logging we do not want in a GUI app.
+
+The wire protocol is small enough that dropping the dependency was cheaper than
+working around the above:
+
+```
+[0, msgid, method, params]   request
+[1, msgid, error, result]    response
+[2, method, params]          notification
+```
+
+with `@msgpack/msgpack`'s `encode` and `decodeMultiStream` doing the framing, and
+`nvim_get_api_info` used only to learn the channel id. See `nvim-rpc.js` (~100
+lines). API ext types (Buffer/Window handles) are plain integers on the wire, which
+is why no "API generation" step is needed.
+
+Cursor columns come back as **byte offsets**, not cells or code points: on the line
+`héllo 世界!` the byte column after `Héllo` is 7 while the cell column is 5. Convert
+before drawing, and convert back when placing the cursor by mouse click
+(`nvim_win_set_cursor`).
+
+## What the buffer-engine approach does and does not give you
+
+Free, because Nvim owns the buffer: modes, operators and motions, counts, macros,
+registers, undo/redo (a proper tree), marks, `:%s`, ex commands, `:e`/`:w`,
+search, and any plugin you configure.
+
+Not free: soft wrap, scrolling, caret style, selection highlighting, syntax colours
+(all ours/Nvim's grid), statusline, cmdline (`:` while typing shows nothing),
+popupmenu/completion UI, diagnostics, folds, virtual text, and mouse selection.
+Those are exactly what architecture B (`ext_linegrid`) provides — the UI protocol
+sends `grid_line` runs (`[text, hl_id, repeat]`), a `hl_attr_define` table mapping
+ids to RGB attributes plus `hl_group_set` names (`Normal`, `Comment`, `Visual`, …),
+`grid_scroll` for cheap scrolling, `grid_cursor_goto`, `mode_info_set`, `flush`
+frame boundaries. Our renderer already draws per-glyph coloured quads, so a cell
+grid is a natural fit if/when we go that way.
+
+## What is wired up in this repo
+
+- `NVIM=1 npm start` (`npm run nvim`) starts the engine; without it the built-in
+  editor is used, so the app has no hard dependency on Neovim being installed.
+- `main.js` spawns Nvim, forwards renderer input, and pushes `nvim:lines` /
+  `nvim:state` to the window; `preload.js` exposes a six-method bridge.
+- `renderer.js` has two interchangeable text sources: the local `Editor` and
+  `NvimSource` (same `lines`/`row`/`col`/`scroll` interface). The renderer keeps
+  ownership of wrap, scroll, caret placement and quality; the caret is a thin bar
+  in insert-like modes and a terminal-style block otherwise, and the status line
+  shows `MODE <buffer>` from Nvim's pushes.
+- Mouse clicks are translated into `nvim_win_set_cursor` (code points → byte
+  offsets first).
+- Grid size (columns/rows) follows the window via `nvim_ui_try_resize`, so nvim's
+  idea of the window matches what is drawn.
+- `npm run nvimtest` drives the real app with synthetic key events and asserts 16
+  behaviours end to end; `npm run test:editor` does the same for the built-in editor.
+
+## Configuration used
+
+```
+nvim --embed -n -u NONE -i NONE
+```
+
+`-n` (no swapfile), `-u NONE`/`-i NONE` (no user config or shada) keep startup at ~13 ms
+and avoid the user's plugins changing behaviour underneath the app. Drop them if you
+want the user's real configuration; then also expect startup to be 10-100x slower
+and to need UI callbacks for plugin prompts.
