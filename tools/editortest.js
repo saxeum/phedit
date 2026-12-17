@@ -8,9 +8,16 @@ setTimeout(() => { console.error('watchdog'); app.exit(2); }, 40000);
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 800, height: 500, show: true });
   await win.loadFile(path.join(__dirname, '..', 'index.html'));
-  await new Promise((r) => setTimeout(r, 800));
+  // The page boots asynchronously (webfont, atlas, engine), so wait for the
+  // renderer to exist instead of guessing at a delay.
+  for (let i = 0; i < 100; i++) {
+    const ready = await win.webContents.executeJavaScript('Boolean(window.__textRenderer)');
+    if (ready) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
 
-  const failures = await win.webContents.executeJavaScript(`(() => {
+  const result = await win.webContents.executeJavaScript(`(() => {
+   try {
     const r = window.__textRenderer;
     const ed = () => r.source; // local Editor when no engine is attached
     const key = (k) => { r._onKeyDown({ key: k, preventDefault() {} }); };
@@ -63,8 +70,19 @@ app.whenReady().then(async () => {
     reset('ab'); ed().col = 1; const before = r.atlas.glyphs.size;
     key(' ');
     check('undo-less insert', dump(), { lines: ['a b'], row: 0, col: 2 });
-    return out;
+    return { out };
+   } catch (err) {
+    return { error: String(err && err.stack ? err.stack : err) };
+   }
   })()`);
+
+  if (result.error) {
+    console.log('page error:');
+    console.log(result.error);
+    app.exit(2);
+    return;
+  }
+  const failures = result.out;
 
   if (failures.length) {
     console.log('FAIL');

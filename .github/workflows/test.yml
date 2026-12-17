@@ -1,0 +1,138 @@
+name: test
+
+# Four tiers, cheapest first (docs/testing.md):
+#   unit    pure JS, no Electron, no nvim
+#   rpc     real nvim over msgpack-rpc, no Electron
+#   engine  the real app, frame snapshots (needs a display: xvfb on Linux)
+#   render  GPU/pixel invariants and goldens (one pinned runner only)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep npm quiet and deterministic.
+  npm_config_fund: 'false'
+  npm_config_audit: 'false'
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run test:lint
+      - run: npm run test:unit
+
+  rpc:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        nvim: [stable, nightly]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Neovim (${{ matrix.nvim }})
+        run: |
+          set -e
+          case "${{ runner.os }}" in
+            Linux) asset=nvim-linux-x86_64.tar.gz ;;
+            macOS) asset=nvim-macos-arm64.tar.gz ;;
+          esac
+          if [ "${{ matrix.nvim }}" = nightly ]; then
+            base=https://github.com/neovim/neovim-releases/releases/download/nightly
+          else
+            base=https://github.com/neovim/neovim/releases/latest/download
+          fi
+          curl -fsSL -o /tmp/nvim.tar.gz "$base/$asset"
+          mkdir -p "$HOME/nvim"
+          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+
+      - run: nvim --version
+      - run: npm ci
+      - run: npm run test:rpc
+
+  engine:
+    needs: [lint, rpc]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Neovim
+        run: |
+          set -e
+          case "${{ runner.os }}" in
+            Linux) asset=nvim-linux-x86_64.tar.gz ;;
+            macOS) asset=nvim-macos-arm64.tar.gz ;;
+          esac
+          curl -fsSL -o /tmp/nvim.tar.gz \
+            "https://github.com/neovim/neovim/releases/latest/download/$asset"
+          mkdir -p "$HOME/nvim"
+          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+
+      - run: nvim --version
+      - run: npm ci
+
+      # Electron needs a display server on Linux.
+      - name: Install xvfb
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: engine (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run test:engine
+
+      - name: engine (macOS)
+        if: runner.os == 'macOS'
+        run: npm run test:engine
+
+  render:
+    # Tier 2: pixel goldens are recorded on macOS, so they only gate a pinned
+    # macOS runner. Login the PIXEL_TEST gate is on the job, not the suite.
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Neovim
+        run: |
+          curl -fsSL -o /tmp/nvim.tar.gz \
+            "https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz"
+          mkdir -p "$HOME/nvim"
+          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm run test:render
+      # Machine-relative, compared with the recorded baseline (1.5x slack).
+      - run: npm run test:perf

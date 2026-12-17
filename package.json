@@ -7,8 +7,21 @@
   "scripts": {
     "start": "electron .",
     "nvim": "NVIM=1 electron .",
-    "nvimtest": "NVIM=1 PHEDIT_FILE=/tmp/phedit-nvimtest.txt NVIM_TEST=tools/nvimtest.js electron .",
+    "test": "npm run test:lint && npm run test:unit && npm run test:rpc && npm run test:engine",
+    "test:unit": "node --test test/unit/",
+    "test:rpc": "node --test test/rpc/",
+    "test:engine": "node test/engine/run-all.js",
+    "nvimtest": "node test/engine/run-all.js",
+    "test:render": "npm run test:render:line && npm run test:render:grid",
+    "test:render:line": "PIXEL_TEST=1 PHEDIT_TEST=test/engine/run.js PHEDIT_SPEC=test/engine/specs/render_spec.js electron .",
+    "test:render:grid": "PIXEL_TEST=1 NVIM=1 PHEDIT_TEST=test/engine/run.js PHEDIT_SPEC=test/engine/specs/grid_colour_spec.js electron .",
+    "test:perf": "PERF_TEST=1 NVIM=1 PHEDIT_TEST=test/engine/run.js PHEDIT_SPEC=test/engine/specs/perf_spec.js electron .",
+    "test:perf:update": "PERF_TEST=1 PERF_UPDATE=update npm run test:perf",
+    "test:lint": "node tools/lint.js",
     "test:editor": "electron tools/editortest.js",
+    "fixtures": "node tools/capture-ui.js",
+    "fixtures:check": "node tools/capture-ui.js --check",
+    "test:golden": "PHEDIT_GOLDEN=update npm run test:render",
     "shot": "SHOT=$PWD/shot.png electron ."
   },
   "devDependencies": {
