@@ -5,7 +5,7 @@
 // object we own. The eventual state is polled by `expect`/`waitFor`.
 
 module.exports = ({
-  describe, it, beforeEach, clear, press, type, expect, waitFor, snapshot, eq, ok,
+  describe, it, beforeEach, clear, press, type, lua, expect, waitFor, snapshot, eq, ok,
 }) => {
   beforeEach(clear);
 
@@ -23,8 +23,12 @@ module.exports = ({
     it('shows the typed text and moves the caret with the arrows', async () => {
       await press(':');
       await type('set number');
-      const typed = await waitFor((f) => lastRow(f) === ':set number', 'the typed command');
-      eq(typed.caret.col, 1 + 'set number'.length, 'caret at the end');
+      // Wait for the row *and* the caret: the row can land a frame before the
+      // caret does, and reading the caret off the row's frame flaked.
+      const end = 1 + 'set number'.length;
+      const typed = await waitFor((f) => lastRow(f) === ':set number' && f.caret.col === end,
+        'the typed command and its caret');
+      eq(typed.caret.col, end, 'caret at the end');
 
       await press('ArrowLeft');
       await press('ArrowLeft');
@@ -40,11 +44,13 @@ module.exports = ({
       await press(':');
       await type('set number');
       await press('Enter');
-      // Wait for the row content, not the mode: between them Neovim redraws the
-      // row as just the prompt, and a wait on the mode matches that frame
-      // (measured: 1 in 3 runs caught it).
-      const frame = await waitFor((f) => lastRow(f) === ':set number',
-        'the executed command in the message row');
+      // The command must have run, which Neovim can answer directly.
+      eq(await lua('return vim.o.number'), true, ':set number ran');
+      // The message row's end state is redraw-dependent and differs by platform
+      // (verified: macOS 0.11.3 keeps the command, the Linux runner clears it to
+      // the bare prompt). Both are Neovim's; stale text from before is not.
+      const frame = await waitFor((f) => [':set number', ':'].includes(lastRow(f)),
+        'the message row to settle');
       eq(frame.gridMode, 'normal');
       // It ran: line numbers are now drawn.
       ok(frame.grid[0].trim().startsWith('1'), `numbers are on: ${frame.grid[0]}`);

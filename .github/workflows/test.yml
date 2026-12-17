@@ -200,7 +200,9 @@ jobs:
           tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
           echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
       - run: npm ci
-      - name: render (goldens are recorded on one machine)
+      - name: render (goldens are recorded on one machine, at dpr 2)
         run: npm run test:render
+        env:
+          PHEDIT_DSF: '2'
       # Machine-relative, compared with the recorded baseline (1.5x slack).
       - run: npm run test:perf

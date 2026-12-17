@@ -14,6 +14,11 @@ app.commandLine.appendSwitch('disable-lcd-text');
 // draws nothing at all: allow Chromium's software WebGL fallback. It is only a
 // fallback, so a machine with a GPU still uses it.
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// The pixel goldens are recorded at device pixel ratio 2. A dpr-1 machine (a CI
+// runner) would compare a differently-sized frame, so the render tier pins it.
+if (process.env.PHEDIT_DSF) {
+  app.commandLine.appendSwitch('force-device-scale-factor', process.env.PHEDIT_DSF);
+}
 
 // NVIM=1 npm start  ->  Neovim as the editing engine (see docs/nvim-rpc.md)
 const USE_NVIM = Boolean(process.env.NVIM);
