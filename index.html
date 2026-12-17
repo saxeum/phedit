@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; font-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>phedit</title>
+<style>
+  /* Local copy of the TTF: the app never depends on system font matching. */
+  @font-face {
+    font-family: 'Monofur NFM';
+    src: url('fonts/MonofurNerdFontMono-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #24283b;
+  }
+
+  /* Exactly device-pixel sized by the renderer; CSS size is only a hint. */
+  #screen {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+
+  /* Draggable strip for the hidden-inset title bar. */
+  #drag {
+    position: fixed;
+    inset: 0 0 auto 0;
+    height: 30px;
+    -webkit-app-region: drag;
+  }
+</style>
+</head>
+<body>
+  <div id="drag"></div>
+  <canvas id="screen"></canvas>
+  <script src="renderer.js"></script>
+</body>
+</html>

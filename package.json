@@ -1,0 +1,14 @@
+{
+  "name": "phedit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal WebGL2 text renderer: Monofur Nerd Font Mono on Tokyo Night Storm",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "shot": "SHOT=$PWD/shot.png electron ."
+  },
+  "devDependencies": {
+    "electron": "^39.0.0"
+  }
+}
