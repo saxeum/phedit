@@ -150,12 +150,15 @@ the gap instead of failing the build.
 4. compare:
    * **P1**: per-cell background colour must match exactly (the grid is text, so
      read the cell matrix from phedit's snapshot rather than OCR);
-   * **P2**: segment glyphs into connected components on both sides, and per
-     x-height glyph compare ink mass against `glyph-area.json`, plus stem width
-     and the AA share; report the ratio distribution, not one number;
-   * **P3**: luminance-only SSIM at 50% scale (which forgives AA differences and
-     punishes geometry errors), per fixture row band, so a single bad row is
-     attributable;
+   * **P2**: segment **by cell**, using the grid Neovim sent, not by connected
+     components (heavier antialiasing merges glyphs, so pixel components are not
+     a stable unit). Per cell compare ink mass against `glyph-area.json`, stem
+     width, AA share and the 10-90% edge width; report distributions, not means;
+   * **P3**: luminance SSIM at full resolution against a lightly blurred
+     reference (sigma 0.6), which forgives coverage differences but keeps
+     position, plus a phase check per row (cross-correlation peak within 0.25
+     px). Downscaling before the SSIM would forgive exactly the defect that ink
+     cannot see, see "What ink can and cannot see";
 5. write `test/parity/out/{phedit,reference,diff}.png` and `report.json`, print a
    table like the one in native-parity.md.
 
@@ -167,6 +170,61 @@ Tiers, following the existing conventions:
 | `npm run parity` | `coretext` | macOS + swiftc | macOS runner only |
 | `PARITY_DRIVER=ghostty npm run parity` | real Ghostty | Screen Recording permission | no, manual |
 | `PARITY_DRIVER=file:/tmp/shot.png npm run parity` | a screenshot | nothing | manual |
+
+## What ink can and cannot see
+
+Ink is the metric the weight gate is built on, so it is worth being explicit
+about its limits, with measurements.
+
+**What it is.** For each pixel, coverage `alpha = (L - L_bg) / (L_fg - L_bg)` from
+Rec.709 luminance, clipped to 0..1; the glyph's ink is `sum(alpha)` over its box,
+in square device pixels. The denominator is the glyph's designed area from
+fontTools, `outline_em2 * fontPx^2`. The denominator is trustworthy: at 10x, where
+antialiasing error is ~0.1%, rasterisation of `o/a/e/n/H` matches the signed
+AreaPen area within 0.2-0.8%.
+
+**Where it is solid.** The phedit/Ghostty ratio is 1.39-1.42 across alpha
+thresholds from 0.05 to 0.5, so the cut-off is not what drives the number. It is
+cheap, comparable across sessions and it found a real 35% difference at a glance.
+
+**Where it is blind.**
+
+* **It cannot localise.** 1.40x is equally consistent with wider stems, darker
+  edges (gamma), a slightly larger glyph, a different face, or a broken
+  rasteriser. Telling those apart needed the other three numbers (stem width,
+  opaque share, AA share) and single-glyph rasterisation. A gate on ink alone
+  would pass a "fix" that thinned the edges and fattened the stems.
+* **It is blind to position, which is what sharpness is.** Measured: moving `o`
+  by half a pixel changes ~150 pixel values by up to 0.9 alpha while the ink
+  changes by 0.9% (`l`: 2.3%). A +-5% ink gate therefore accepts stems sitting
+  half a pixel off the grid, i.e. crisp versus mushy text, which is exactly what
+  the atlas' quarter-pixel phases exist to prevent.
+* **It assumes one foreground and one background per pixel.** Over a
+  syntax-highlighted line, summing luminance mixes colours, and "ink" becomes a
+  hue-weighted quantity. It is only comparable because both palettes are byte
+  identical; a terminal running a different colorscheme (the normal case) makes
+  the number meaningless. The first attempt at this measurement, taken over
+  multi-colour text, produced nonsense.
+* **It assumes sRGB compositing.** For the same true coverage, blending in
+  another space gives a different sRGB alpha (0.5 linear is about 0.73 in sRGB).
+  So part of the 1.40 may be blend space rather than ink, which is why the gate
+  is "match the reference's measured profile", not "reach 100% of the outline":
+  the reference itself measures 90%.
+* **It is physical, not perceptual.** Light text on a dark background optically
+  spreads (irradiation), and macOS has always added stem darkening on purpose.
+  A renderer faithful to the outline can look *thinner* than the terminal, so
+  matching ink is a choice, not a law.
+* **It is a mean.** 254 per glyph can be every glyph at +35%, or half at +70% and
+  half at 0. Two measurement runs of the same image gave 254.0 and 241.6 with
+  different component filters, so the aggregate also depends on how glyphs are
+  segmented, which is why the harness segments by cell.
+* **It cannot see wrongness that conserves mass**: a wrong glyph shape, the
+  wrong face at a compensating weight, colour fringing, a clipped atlas tile, a
+  double-drawn quad, a glyph on the wrong baseline. All of those keep `sum(alpha)`
+  intact.
+
+So ink is a weight diagnostic, one of four numbers that must move together, not a
+fidelity gate.
 
 ## The fix list, in the order that buys the most parity
 
