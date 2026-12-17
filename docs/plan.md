@@ -52,7 +52,7 @@ npm test                       # lint + unit + rpc + engine
   lint         63 files                                          PASS
   test/unit    67 tests   ~100 ms    no Electron, no nvim        PASS
   test/rpc     34 tests    ~4 s      real nvim, no Electron      PASS
-  test/engine  22 files   143 pass, 0 pending, 9 tier-gated      PASS
+  test/engine  22 files   144 pass, 0 pending, 9 tier-gated      PASS
 npm run test:render  (PIXEL_TEST=1)   8 + 5 assertions, 2 goldens, 1 pending   PASS
 npm run test:perf    (PERF_TEST=1)    echo p50 1.8 ms / p95 2.9 ms PASS
 npm run test:editor                   13 checks                 PASS

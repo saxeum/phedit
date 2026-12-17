@@ -115,13 +115,16 @@ test('starts isolated with the documented flags', { skip }, async (t) => {
   const handle = await engine;
 
   const argv = await handle.execLua('return vim.v.argv');
-  for (const flag of ['-n', '-u', 'NONE', '-i']) {
+  for (const flag of ['--clean', '-n']) {
     assert.ok(argv.includes(flag), `argv contains ${flag}: ${JSON.stringify(argv)}`);
   }
   // `-n` suppresses swap files but leaves 'swapfile' at its default (verified
   // in a plain nvim 0.11), so the flag in argv is the meaningful assertion.
-  // `-i NONE` does show up in 'shadafile'.
+  // `--clean` shows up as no shada file and as builtin plugins being loaded.
   assert.equal(await handle.execLua('return vim.o.shadafile'), 'NONE', 'no shada');
+  assert.equal(await handle.execLua("return vim.fn.exists(':Explore')"), 2,
+    'builtin plugins load, which `-u NONE` would suppress');
+  assert.equal(await handle.execLua('return vim.o.loadplugins'), true, 'plugins on');
 });
 
 // --- input ----------------------------------------------------------------

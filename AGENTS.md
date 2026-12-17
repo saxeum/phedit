@@ -81,7 +81,7 @@ both (`npm run test:editor` and `npm test`).
   columns, blocking requests) are documented in `docs/nvim-rpc.md`; update it
   when the protocol handling changes.
 - No user config and no files touched without the user asking: `nvim --embed -n
-  -u NONE -i NONE`, read-only except on an explicit `:w`.
+  --clean -n`, read-only except on an explicit `:w`.
 
 ## 6. Latency and text fidelity are the product
 

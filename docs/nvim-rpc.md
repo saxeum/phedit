@@ -253,10 +253,11 @@ grid is a natural fit if/when we go that way.
 ## Configuration used
 
 ```
-nvim --embed -n -u NONE -i NONE
+nvim --embed --clean -n
 ```
 
-`-n` (no swapfile), `-u NONE`/`-i NONE` (no user config or shada) keep startup at ~13 ms
+`-n` (no swapfile), `--clean` (no user config, shada or user runtime dirs, but
+builtin plugins load) keep startup at ~13 ms
 and avoid the user's plugins changing behaviour underneath the app. Drop them if you
 want the user's real configuration; then also expect startup to be 10-100x slower
 and to need UI callbacks for plugin prompts.

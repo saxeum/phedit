@@ -45,9 +45,7 @@ module.exports = ({
       ok(bg !== 0x24283b, `the app palette was not applied (bg ${bg.toString(16)})`);
     });
 
-    it('loads the bundled runtime plugins, so :Explore has a file navigator', async () => {
-      // `-u NONE` also turns plugins off, so netrw never loaded and there was no
-      // navigator at all. `--clean` semantics: runtime plugins, no user config.
+    it('has the builtin plugins, so :Explore and :e <dir> are navigable', async () => {
       const plugins = await lua("return { vim.o.loadplugins, vim.fn.exists(':Explore'), vim.g.loaded_netrwPlugin }");
       eq(plugins[0], true, 'plugins load');
       eq(plugins[1], 2, ':Explore exists');

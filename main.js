@@ -77,8 +77,9 @@ function queuePush(kind, payload) {
 }
 
 // How the engine is launched (docs/customization.md):
-//   default                 stock instance: -n -u NONE -i NONE
-//   PHEDIT_USER_CONFIG=1    the user's init.lua and shada, still no swap files
+//   default                 factory defaults: --clean -n (builtin plugins, no
+//                           user config, no shada, no swap files)
+//   PHEDIT_USER_CONFIG=1    the user's init.lua and plugins, still no swap files
 //   PHEDIT_NVIM_ARGS=...    explicit arguments, e.g. '-n -u ~/init.lua -i NONE'
 // A config gets PHEDIT_STARTUP_TIMEOUT_MS (default 8 s) to reach the event
 // loop; if it does not, the app falls back to the safe arguments and says why.

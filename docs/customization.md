@@ -14,7 +14,7 @@ namespace.
 ## Where we are
 
 ```
-nvim --embed -n -u NONE -i NONE <file>
+nvim --embed --clean -n <file>
 ```
 
 * `-u NONE`: no `init.lua`/`init.vim`, no plugins, no user mappings. What you see

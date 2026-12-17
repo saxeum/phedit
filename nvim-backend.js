@@ -126,14 +126,6 @@ vim.api.nvim_create_autocmd({ 'BufEnter', 'BufReadPost' }, {
 })
 
 push_state()
-
--- '-u NONE' turns plugins off as well, so the *bundled* runtime plugins never
--- load and ':e .' has no file navigator (netrw). Enable them the way '--clean'
--- does: runtime plugins, no user config, no user plugin dirs beyond 'runtimepath'.
-if not vim.o.loadplugins then
-  vim.o.loadplugins = true
-  vim.cmd('runtime! plugin/**/*.vim')
-end
 `;
 
 /** Concatenate the [attr, text] chunk lists used by the UI protocol. */
@@ -181,9 +173,12 @@ function resolveNvim() {
  * @param {() => void} opts.onReload
  * @param {(msg: string) => void} [opts.onError]
  */
-// A stock instance: no user config, no shada, no swap files. `-u NONE` is also
-// the safe mode the app falls back to.
-const SAFE_ARGS = ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'];
+// "Factory defaults": `--clean` skips user config and shada, excludes user
+// directories from 'runtimepath', and - unlike `-u NONE -i NONE` - **loads the
+// builtin plugins** (netrw, matchit, ...). That is what a fresh Neovim install
+// does, so `:e .` browses a directory exactly as it would for a user. `-n` adds
+// "no swap files", which `--clean` does not imply.
+const SAFE_ARGS = ['--embed', '--clean', '-n'];
 
 async function startNvim({
   cols = 80, rows = 24, file = null, args = SAFE_ARGS, startupTimeoutMs = 0,

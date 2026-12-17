@@ -166,13 +166,17 @@ before touching the engine, the renderer or the test harness.
     (TermCursor is `reverse`) painted a dark block on the dark background - a
     caret that was present in the snapshot and invisible on screen. Pixel reads
     are the only way to see that.
-28d. `-u NONE` disables *plugins* as well as config, so the bundled runtime
-    plugins (netrw, matchit, ...) never load: `:Explore` does not exist. Enable
-    them the way `--clean` does (`'loadplugins'` + `runtime! plugin/**/*.vim`).
-28e. `:e .` does **not** open netrw - not in phedit, and not in plain
-    `nvim --clean` (verified with `:e .`, `:e /tmp`, `:e ~`). `:Explore` is the
-    navigator. When a report says "no file navigator", check what the reference
-    nvim does before writing code.
+28d. `-u NONE` disables *plugins* as well as config, so the builtin plugins
+    (netrw, matchit, ...) never load and `:Explore` does not exist. `--clean` is
+    the argument that means "fresh install": no user config, shada or user
+    runtime dirs, but builtin plugins loaded. Loading plugins by hand afterwards
+    is not equivalent - `:e .` still did not browse, while `--clean` does. If you
+    find yourself writing `runtime! plugin/**/*.vim`, you want `--clean`.
+28e. `:e .` **does** open netrw - verified in a plain UI-attached `nvim --clean`
+    (`:e .` -> filetype netrw, 36 lines; `:e /tmp` likewise) while the same nvim
+    with `-u NONE` + hand-loaded plugins gave an empty buffer. So "no file
+    navigator" was our launch arguments, and the fix was one flag, not a plugin
+    of our own. Check the reference nvim's *arguments* before its behaviour.
 
 ## Config, probes and messages
 

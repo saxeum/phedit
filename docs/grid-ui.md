@@ -536,10 +536,10 @@ Also done:
 separate things. The caret was a real bug: `mode_info.attr_id` was applied
 inverted, and `TermCursor` is `reverse`, so the block was painted in the dark
 background - present in the snapshot, invisible on screen (`terminal_spec` now
-reads the pixels). The navigator was real too, but not where it looked: `-u NONE`
-also disables plugins, so netrw never loaded; runtime plugins now load as
-`--clean` does, and `:Explore` works (`customization_spec`). `:e .` gives an empty
-buffer in plain Neovim as well, so that is not ours to "fix". Tab completion
+reads the pixels). The navigator was real too: the default launch used
+`-u NONE -i NONE`, which disables plugins, so netrw never loaded. `--clean` is the
+flag for "fresh install" and loads builtin plugins, so both `:Explore` and `:e .`
+browse now (`startup_spec` asserts `:e .` against a plain `nvim --clean`). Tab completion
 already worked (`:e <Tab>` completes to `:e AGENTS.md` with the candidates in the
 wildmenu row); there was no test, and now there is.
 

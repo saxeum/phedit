@@ -4,7 +4,7 @@
 // Analogous to Neovim's test/functional/core/startup_spec.lua.
 
 module.exports = ({
-  describe, it, beforeEach, clear, expect, snapshot, eq, ok, path,
+  describe, it, beforeEach, clear, cmd, expect, waitFor, snapshot, lua, eq, ok, path,
 }) => {
   beforeEach(clear);
 
@@ -31,6 +31,20 @@ module.exports = ({
       ok(frame.gridCols > 1 && frame.visibleRows > 1,
         `grid is usable: ${frame.gridCols}x${frame.visibleRows}`);
       eq(frame.metrics.fontPx, Math.round(16 * frame.metrics.dpr), 'font size follows DPR');
+    });
+
+    it('is factory-default Neovim: builtin plugins load, so :e . browses', async () => {
+      // `--clean` loads the builtin plugins (netrw); `-u NONE -i NONE` does not,
+      // which is why `:e .` used to give an empty buffer. Verified against a
+      // plain `nvim --clean`: same listing, same filetype.
+      eq(await lua('return vim.o.loadplugins'), true, 'plugins load');
+      eq(await lua("return vim.fn.exists(':Explore')"), 2, ':Explore exists');
+
+      await cmd('edit .');
+      const frame = await waitFor((f) => f.grid.some((line) => /Netrw Directory Listing/.test(line)),
+        'the directory listing', 6000);
+      ok(frame.grid.some((line) => /^"   \//.test(line)), `the header names the directory: ${frame.grid[1]}`);
+      eq(await lua('return vim.bo.filetype'), 'netrw');
     });
 
     it('does not carry state over from a previous test', async () => {
