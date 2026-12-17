@@ -5,6 +5,11 @@ name: test
 #   rpc     real nvim over msgpack-rpc, no Electron
 #   engine  the real app, frame snapshots (needs a display: xvfb on Linux)
 #   render  GPU/pixel invariants and goldens (one pinned runner only)
+#
+# Neovim is **pinned** for the gating jobs: the grid fixtures and pixel goldens
+# were recorded with 0.11.3, so a newer Neovim is a different engine, not a
+# regression. `stable`/`nightly` run as extra, non-blocking jobs so drift is
+# visible without closing the gate on the version we develop against.
 
 on:
   push:
@@ -23,6 +28,9 @@ env:
   # Keep npm quiet and deterministic.
   npm_config_fund: 'false'
   npm_config_audit: 'false'
+  # The engine and render tiers pin this: fixtures and goldens were recorded
+  # with it (tools/capture-ui.js, test/render/golden).
+  NVIM_PINNED: v0.11.3
 
 jobs:
   lint:
@@ -38,12 +46,15 @@ jobs:
       - run: npm run test:unit
 
   rpc:
+    # Cheap enough to run against every version: this is the tier that documents
+    # protocol differences between Neovim versions.
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        nvim: [stable, nightly]
+        nvim: ['v0.11.3', stable, nightly]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.nvim == 'nightly' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -58,11 +69,11 @@ jobs:
             Linux) asset=nvim-linux-x86_64.tar.gz ;;
             macOS) asset=nvim-macos-arm64.tar.gz ;;
           esac
-          if [ "${{ matrix.nvim }}" = nightly ]; then
-            base=https://github.com/neovim/neovim-releases/releases/download/nightly
-          else
-            base=https://github.com/neovim/neovim/releases/latest/download
-          fi
+          case "${{ matrix.nvim }}" in
+            stable) base=https://github.com/neovim/neovim/releases/latest/download ;;
+            nightly) base=https://github.com/neovim/neovim-releases/releases/download/nightly ;;
+            *) base="https://github.com/neovim/neovim/releases/download/${{ matrix.nvim }}" ;;
+          esac
           curl -fsSL -o /tmp/nvim.tar.gz "$base/$asset"
           mkdir -p "$HOME/nvim"
           tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
@@ -73,7 +84,9 @@ jobs:
       - run: npm run test:rpc
 
   engine:
-    needs: [lint, rpc]
+    # Gating, on the Neovim the fixtures were recorded with. It needs only `lint`
+    # so a non-blocking rpc failure on nightly cannot skip the gate.
+    needs: [lint]
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +99,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install Neovim
+      - name: Install Neovim (${{ env.NVIM_PINNED }})
         run: |
           set -e
           case "${{ runner.os }}" in
@@ -94,7 +107,7 @@ jobs:
             macOS) asset=nvim-macos-arm64.tar.gz ;;
           esac
           curl -fsSL -o /tmp/nvim.tar.gz \
-            "https://github.com/neovim/neovim/releases/latest/download/$asset"
+            "https://github.com/neovim/neovim/releases/download/${NVIM_PINNED}/$asset"
           mkdir -p "$HOME/nvim"
           tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
           echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
@@ -115,9 +128,48 @@ jobs:
         if: runner.os == 'macOS'
         run: npm run test:engine
 
+  engine-latest:
+    # Same app, newer engine: expected to find differences, never blocks.
+    needs: [lint]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Neovim (stable)
+        run: |
+          set -e
+          case "${{ runner.os }}" in
+            Linux) asset=nvim-linux-x86_64.tar.gz ;;
+            macOS) asset=nvim-macos-arm64.tar.gz ;;
+          esac
+          curl -fsSL -o /tmp/nvim.tar.gz \
+            "https://github.com/neovim/neovim/releases/latest/download/$asset"
+          mkdir -p "$HOME/nvim"
+          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+      - run: nvim --version
+      - run: npm ci
+      - name: Install xvfb
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: engine (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run test:engine
+      - name: engine (macOS)
+        if: runner.os == 'macOS'
+        run: npm run test:engine
+
   render:
     # Tier 2: pixel goldens are recorded on macOS, so they only gate a pinned
-    # macOS runner. Login the PIXEL_TEST gate is on the job, not the suite.
+    # macOS runner. The PIXEL_TEST gate is on the job, not the suite.
     runs-on: macos-14
     timeout-minutes: 20
     steps:
@@ -125,14 +177,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install Neovim
+      - name: Install Neovim (${{ env.NVIM_PINNED }})
         run: |
           curl -fsSL -o /tmp/nvim.tar.gz \
-            "https://github.com/neovim/neovim/releases/latest/download/nvim-macos-arm64.tar.gz"
+            "https://github.com/neovim/neovim/releases/download/${NVIM_PINNED}/nvim-macos-arm64.tar.gz"
           mkdir -p "$HOME/nvim"
           tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
           echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
       - run: npm ci
-      - run: npm run test:render
+      - name: render (goldens are recorded on one machine)
+        run: npm run test:render
       # Machine-relative, compared with the recorded baseline (1.5x slack).
       - run: npm run test:perf

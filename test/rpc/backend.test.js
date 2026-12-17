@@ -27,6 +27,21 @@ const HAS_NVIM = (() => {
 })();
 const skip = HAS_NVIM ? false : `nvim not found (${BIN})`;
 
+// Version-dependent protocol behaviour (found by the first CI run, which
+// installs whatever "latest" is): up to 0.12 a request sent without an attached
+// UI blocks, because nvim is waiting for one; from 0.13 it is answered. What
+// phedit relies on is only that input is queued, asserted below.
+const VERSION = (() => {
+  try {
+    const out = execFileSync(BIN, ['--version'], { encoding: 'utf8' });
+    const m = /^NVIM v(\d+)\.(\d+)\.(\d+)/.exec(out);
+    return m ? m.slice(1, 4).map(Number) : [0, 0, 0];
+  } catch {
+    return [0, 0, 0];
+  }
+})();
+const DEFERS_WITHOUT_UI = VERSION[1] < 13;
+
 // nvim reports resolved paths on macOS (/var -> /private/var).
 const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'phedit-rpc-')));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -144,7 +159,7 @@ test('input is processed once a UI is attached', { skip }, async (t) => {
   assert.equal(snap.state.mode, 'i');
 });
 
-test('without a UI, input is queued and blocking requests hang', { skip }, async () => {
+test('without a UI, input is queued rather than run', { skip }, async () => {
   const proc = spawn(BIN, ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'], { stdio: ['pipe', 'pipe', 'pipe'] });
   const rpc = new NvimRpc(proc);
   const cleanup = () => { try { rpc.close(); } catch { /* gone */ } };
@@ -163,7 +178,8 @@ test('without a UI, input is queued and blocking requests hang', { skip }, async
       rpc.request('nvim_get_mode').then(() => 'answered'),
       sleep(300).then(() => 'HANG'),
     ]);
-    assert.equal(mode, 'HANG', 'nvim_get_mode blocks while nvim waits for a UI');
+    assert.equal(mode, DEFERS_WITHOUT_UI ? 'HANG' : 'answered',
+      `nvim_get_mode without a UI on nvim ${VERSION.join('.')}`);
   } finally {
     cleanup();
   }
