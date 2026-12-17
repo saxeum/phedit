@@ -13,10 +13,23 @@ app.commandLine.appendSwitch('disable-lcd-text');
 // NVIM=1 npm start  ->  Neovim as the editing engine (see docs/nvim-rpc.md)
 const USE_NVIM = Boolean(process.env.NVIM);
 
+/**
+ * The document Neovim opens. A named buffer is what makes `:w` / `:wq` behave
+ * like they do in Neovim (an unnamed buffer fails with E32). Priority:
+ * PHEDIT_FILE, first CLI argument, then a scratch document in userData.
+ */
+function resolveDocument() {
+  if (process.env.PHEDIT_FILE) return path.resolve(process.env.PHEDIT_FILE);
+  const arg = process.argv.slice(1).find((a) => !a.startsWith('-') && !a.endsWith('.js'));
+  if (arg && arg !== '.') return path.resolve(arg);
+  return path.join(app.getPath('userData'), 'untitled.txt');
+}
+
 /** @type {BrowserWindow | null} */
 let win = null;
 /** @type {Awaited<ReturnType<typeof import('./nvim-backend').startNvim>> | null} */
 let nvim = null;
+let quitting = false;
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -25,11 +38,20 @@ function send(channel, payload) {
 async function bootNvim() {
   const { startNvim } = require('./nvim-backend');
   return startNvim({
+    file: resolveDocument(),
     onLines: (delta) => send('nvim:lines', delta),
     onState: (state) => send('nvim:state', state),
+    onUi: (patch) => send('nvim:ui', patch),
     onReload: async () => {
       if (!nvim) return;
       send('nvim:reset', await nvim.snapshot());
+    },
+    onExit: (info) => {
+      // `:wq`, `:q` and friends end Neovim; the editor is the app, so quit.
+      if (quitting) return;
+      quitting = true;
+      nvim = null;
+      app.quit(info && info.code ? 1 : 0);
     },
     onError: (reason) => send('nvim:exit', reason),
   });
@@ -130,6 +152,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  quitting = true;
   if (nvim) { nvim.stop(); nvim = null; }
 });
 

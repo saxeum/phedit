@@ -46,6 +46,11 @@ vim.api.nvim_create_autocmd(
   { 'CursorMoved', 'CursorMovedI', 'ModeChanged', 'TextChanged', 'TextChangedI', 'BufWritePost' },
   { group = group, callback = push_state })
 
+vim.api.nvim_create_autocmd('VimLeavePre', {
+  group = group,
+  callback = function() vim.rpcnotify(chan, 'phedit:quit', {}) end,
+})
+
 vim.api.nvim_create_autocmd('BufEnter', {
   group = group,
   callback = function()
@@ -61,6 +66,11 @@ vim.api.nvim_create_autocmd('BufEnter', {
 
 push_state()
 `;
+
+/** Concatenate the [attr, text] chunk lists used by the UI protocol. */
+const flattenChunks = (chunks) => (Array.isArray(chunks)
+  ? chunks.map((chunk) => (Array.isArray(chunk) ? chunk[1] : '')).join('')
+  : '');
 
 function debugLog(...args) {
   if (!process.env.DEBUG) return;
@@ -93,42 +103,99 @@ function resolveNvim() {
  * @param {() => void} opts.onReload
  * @param {(msg: string) => void} [opts.onError]
  */
-async function startNvim({ cols = 80, rows = 24, onLines, onState, onReload, onError }) {
+async function startNvim({
+  cols = 80, rows = 24, file = null,
+  onLines, onState, onReload, onUi, onExit, onError,
+}) {
   const bin = resolveNvim();
   const startedAt = Date.now();
-  const proc = spawn(bin, ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'], {
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  // Passing the file (even one that does not exist yet) is what makes it a
+  // *named* buffer, so `:w` / `:wq` behave exactly as in Neovim.
+  const args = ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'];
+  if (file) args.push(file);
+  const proc = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] });
   proc.stderr.on('data', (chunk) => {
     const text = String(chunk).trim();
     if (text && !/Finished\./.test(text)) console.warn('[nvim]', text);
   });
   proc.on('error', (err) => onError && onError(err.message));
+  proc.on('exit', (code, signal) => onExit && onExit({ code, signal }));
 
   const rpc = new NvimRpc(proc);
   rpc.on('phedit:lines', (params) => onLines(params && params[0]));
   rpc.on('phedit:state', (params) => onState(params && params[0]));
   rpc.on('phedit:reload', () => onReload && onReload());
 
+  // Command line, messages and pending keys (ext_cmdline / ext_messages /
+  // msg_showcmd). These are the same events a TUI renders in its bottom rows.
+  //
+  // Wire format (see :h ui-events / "redraw"): the notification carries one
+  // array of events, and *each event is [name, args, args, ...]* - repeated
+  // events of the same kind share one name with several argument tuples
+  // (grid_line does this). So the interesting payload is `args`, not `event`.
+  rpc.on('redraw', (events) => {
+    if (!Array.isArray(events) || !onUi) return;
+    for (const event of events) {
+      if (!Array.isArray(event) || typeof event[0] !== 'string') continue;
+      const name = event[0];
+      for (const args of event.slice(1)) {
+        if (!Array.isArray(args)) continue;
+        switch (name) {
+          case 'cmdline_show': {
+            // [content, pos, firstc, prompt, indent, level, hl_id]
+            const [content, pos, firstc, prompt] = args;
+            onUi({ cmdline: { text: flattenChunks(content), pos, firstc, prompt } });
+            break;
+          }
+          case 'cmdline_pos':
+            onUi({ cmdline: { pos: args[0] } });
+            break;
+          case 'cmdline_hide':
+            onUi({ cmdline: null });
+            break;
+          case 'msg_show': {
+            // [kind, content, replace_last, history]
+            const [kind, content, replaceLast] = args;
+            onUi({ message: { kind, text: flattenChunks(content), replaceLast } });
+            break;
+          }
+          case 'msg_clear':
+            onUi({ message: null });
+            break;
+          case 'msg_showcmd':
+            onUi({ showcmd: flattenChunks(args[0]) });
+            break;
+          default:
+            break;
+        }
+      }
+    }
+  });
+
   const apiInfo = await rpc.request('nvim_get_api_info');
   const chan = apiInfo[0];
   const version = apiInfo[1].version;
   debugLog(`ready in ${Date.now() - startedAt}ms (${bin}) chan ${chan}`);
 
-  // A fresh --embed instance starts with an *unloaded* buffer: activate one,
-  // otherwise nvim_buf_get_lines returns [] and buffer attach is a no-op.
-  await rpc.request('nvim_command', ['enew']);
+  // A fresh --embed instance with no file starts with an *unloaded* buffer:
+  // activate one, otherwise nvim_buf_get_lines returns [] and buffer attach is
+  // a no-op. With a file argument the buffer is already loaded - running
+  // :enew there would silently throw the file away (and lose the name that
+  // makes :w / :wq work).
+  if (!file) await rpc.request('nvim_command', ['enew']);
 
   // Required. Without an attached UI, nvim never consumes nvim_input (keys are
   // queued forever) and blocking requests such as nvim_get_mode never return.
   // It also gives nvim the columns/lines that wrap/textwidth are derived from.
+  // ext_cmdline/ext_messages hand us the cmdline and message text instead of
+  // letting nvim draw (and then lose) them in a grid we do not render.
   await rpc.request('nvim_ui_attach', [cols, rows, {
     ext_linegrid: true,
     rgb: true,
     ext_multigrid: false,
     ext_popupmenu: false,
-    ext_cmdline: false,
-    ext_messages: false,
+    ext_cmdline: true,
+    ext_messages: true,
     ext_hlstate: false,
   }]);
 
@@ -156,6 +223,7 @@ async function startNvim({ cols = 80, rows = 24, onLines, onState, onReload, onE
 
   return {
     version: `nvim ${version.major}.${version.minor}.${version.patch}`,
+    file,
     input: (keys) => { if (keys) rpc.request('nvim_input', [keys]).catch(() => {}); },
     resize: (c, r) => {
       rpc.request('nvim_ui_try_resize', [Math.max(1, c), Math.max(1, r)]).catch(() => {});

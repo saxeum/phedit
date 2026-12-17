@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "nvim": "NVIM=1 electron .",
-    "nvimtest": "NVIM=1 NVIM_TEST=tools/nvimtest.js electron .",
+    "nvimtest": "NVIM=1 PHEDIT_FILE=/tmp/phedit-nvimtest.txt NVIM_TEST=tools/nvimtest.js electron .",
     "test:editor": "electron tools/editortest.js",
     "shot": "SHOT=$PWD/shot.png electron ."
   },

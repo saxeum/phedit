@@ -22,8 +22,30 @@ Two interchangeable text sources sit behind the same renderer:
 
 The Neovim path gives real modal editing — operators, counts, macros, registers,
 undo trees, `:%s`, `:e`/`:w`, search, plugins — while keeping this renderer's
-pixel-exact output. The caret is a bar in insert-like modes and a block otherwise,
-and the bottom line shows the mode and buffer name.
+pixel-exact output.
+
+It behaves like Neovim, because the UI text comes from Neovim (`ext_cmdline`,
+`ext_messages`, `msg_showcmd`) rather than being reimplemented:
+
+- the command line appears on the second-to-last row: `:`/`/`/`?` prompt, the text
+  you typed, and the cursor where Neovim says it is;
+- messages and errors (`E492: Not an editor command`, `E32: No file name`,
+  `"untitled.txt" 3L, 42B written`) appear there in red, and longer output grows
+  upward over the text like Vim's message area, including the
+  "Press ENTER or type command to continue" prompt;
+- pending keys (`d`, `3x`, `y`) show at the right of the status row;
+- the caret is a bar in insert-like modes and a block otherwise;
+- `:w` writes the document and `:wq` / `:q` / `:qa` quit the app, because Neovim
+  exiting is what quits it. `:q` with unsaved changes still refuses, as it should.
+
+The document is `PHEDIT_FILE`, else the first CLI argument, else a scratch file in
+Electron's `userData` directory (`untitled.txt`) — a named buffer is what makes
+`:w`/`:wq` work, exactly as in Neovim:
+
+```bash
+npm run nvim -- ~/notes.md
+PHEDIT_FILE=~/notes.md npm run nvim
+```
 
 How it is wired (and the traps involved: `--embed` silently not processing input
 without an attached UI, the 0.11 Lua `on_lines` signature, byte-vs-cell columns,

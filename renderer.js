@@ -11,6 +11,11 @@ const BG = [0x24 / 255, 0x28 / 255, 0x3b / 255];       // #24283b
 const FG = [0xc0 / 255, 0xca / 255, 0xf5 / 255, 1.0];  // #c0caf5
 const PLACEHOLDER_COLOR = [FG[0], FG[1], FG[2], 0.35];
 const STATUS_COLOR = [FG[0], FG[1], FG[2], 0.55];
+// Tokyo Night storm red, used for error messages (:h message colours are nvim's
+// job, but the message row still needs to look like an error).
+const MESSAGE_ERROR_COLOR = [0xf7 / 255, 0x76 / 255, 0x8e / 255, 1.0];
+// `msg_show` kinds that are errors (:h ui-messages).
+const ERROR_MESSAGE_KINDS = new Set(['emsg', 'echoerr', 'lua_error', 'rpc_error']);
 const BG_COLOR = [BG[0], BG[1], BG[2], 1.0];
 
 const BASE_FONT_PX = 16;   // CSS px at zoom 1
@@ -373,6 +378,15 @@ class NvimSource {
     this.wantVCol = -1;
     this.encoder = new TextEncoder();
     this.decoder = new TextDecoder();
+
+    // Bottom chrome, fed by ext_cmdline / ext_messages / msg_showcmd.
+    this.chromeRows = 2;      // message/cmdline area, then the status row
+    this.cmdline = null;      // { text, pos (bytes), firstc, prompt }
+    // Vim's message area is a *list*: msg_show appends (or replaces the last
+    // entry when replace_last is set) and msg_clear empties it. Long output
+    // such as `:lua for i=1,30 do print(i) end` must keep its earlier lines.
+    this.messages = [];       // [{ kind, text }]
+    this.showcmd = '';        // pending keys, e.g. "d" or "3x"
   }
 
   get isEmpty() { return false; }
@@ -388,6 +402,35 @@ class NvimSource {
     const label = MODE_LABELS[this.mode] || this.mode.toUpperCase();
     const name = this.name ? this.name.replace(/.*\//, '') : '[No Name]';
     return ` ${label} ${this.modified ? '+' : ''} ${name} `;
+  }
+
+  /** Apply a cmdline/message/showcmd patch from the engine. */
+  applyUi(patch) {
+    if (!patch) return;
+    if ('cmdline' in patch) {
+      if (patch.cmdline === null) {
+        this.cmdline = null;
+      } else if (this.cmdline) {
+        this.cmdline = { ...this.cmdline, ...patch.cmdline };
+      } else {
+        this.cmdline = { text: '', pos: 0, firstc: ':', prompt: '', ...patch.cmdline };
+      }
+      // `pos` is a byte offset into the cmdline text; the grid needs code points.
+      this.cmdline.cpPos = this.cpIndex(this.cmdline.text || '', this.cmdline.pos || 0);
+    }
+    if ('message' in patch) {
+      const msg = patch.message;
+      if (msg === null) {
+        this.messages = [];
+      } else if (msg.text) {
+        if (msg.replaceLast && this.messages.length) {
+          this.messages[this.messages.length - 1] = { kind: msg.kind, text: msg.text };
+        } else {
+          this.messages.push({ kind: msg.kind, text: msg.text });
+        }
+      }
+    }
+    if ('showcmd' in patch) this.showcmd = patch.showcmd || '';
   }
 
   /** Code-unit prefix of `line` holding `byteCol` bytes -> code point count. */
@@ -642,16 +685,19 @@ class TextRenderer {
     }
 
     // Only rows whose whole line box fits are shown, so nothing is clipped and
-    // the caret can never be drawn past the bottom edge.
+    // the caret can never be drawn past the bottom edge. `chromeRows` reserves
+    // space for the engine's cmdline/message row and status row.
+    const chromeRows = this.source.chromeRows || 0;
     const firstBaseline = marginY + baselineOffset;
-    const visibleRows = Math.max(1, Math.floor((height - marginY * 2) / lineH));
+    const visibleRows = Math.max(1, Math.floor(
+      (height - marginY * 2 - chromeRows * this.lineH) / lineH));
 
     const maxScroll = Math.max(0, segs.length - visibleRows);
     this.source.scroll = Math.min(Math.max(0, this.source.scroll), maxScroll);
 
     this.layout = {
       segs, maxCols, marginX, marginY, lineH, baselineOffset,
-      visibleRows, firstBaseline, totalCodePoints,
+      visibleRows, firstBaseline, totalCodePoints, chromeRows,
     };
 
     this._scrollCursorIntoView();
@@ -866,15 +912,25 @@ class TextRenderer {
     if (g) this._pushGlyph(origin, baseline, g, color);
   }
 
-  _drawLine(y, cps, colOffset, color) {
-    const marginX = this.layout.marginX;
-    let cells = colOffset;
+  /** Draw code points starting at an absolute device-pixel x. */
+  _drawRun(x, baseline, cps, color) {
+    let cells = 0;
     for (let i = 0; i < cps.length; i++) {
       const ch = cps[i];
-      const span = this._spanOf(ch);
-      this._drawChar(ch, marginX + cells * this.cellW, y, color);
-      cells += span;
+      this._drawChar(ch, x + cells * this.cellW, baseline, color);
+      cells += this._spanOf(ch);
     }
+  }
+
+  _drawLine(y, cps, colOffset, color) {
+    this._drawRun(this.layout.marginX + colOffset * this.cellW, y, cps, color);
+  }
+
+  /** Cells occupied by a string (wide characters count double). */
+  _cellsOf(cps) {
+    let cells = 0;
+    for (const ch of cps) cells += this._spanOf(ch);
+    return cells;
   }
 
   render() {
@@ -897,8 +953,9 @@ class TextRenderer {
     gl.clearColor(BG[0], BG[1], BG[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
-    // Capacity: every code point plus caret, placeholder and status line.
-    let maxInstances = 96;
+    // Capacity: every code point plus caret and the bottom chrome (a message
+    // block can be many rows of text).
+    let maxInstances = 96 + (L.maxCols + 8) * 12;
     for (const s of L.segs) maxInstances += s.cps.length;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
     if (this.instanceCapacity < maxInstances) {
@@ -917,14 +974,67 @@ class TextRenderer {
       this._drawLine(L.firstBaseline, Array.from(PLACEHOLDER), 0, PLACEHOLDER_COLOR);
     }
 
-    // Status line (engine mode + buffer name), drawn in the bottom margin.
-    if (ed.statusLabel) {
+    // ---- bottom chrome: cmdline / messages / status (engine sources only)
+    let cmdlineCaretX = -1;
+    if (L.chromeRows) {
       const statusBaseline = height - Math.round(this.fontPx * 0.45);
-      this._drawLine(statusBaseline, Array.from(ed.statusLabel), 0, STATUS_COLOR);
+      // The row above the status row holds either the cmdline or messages.
+      const msgBaseline = statusBaseline - L.lineH;
+      const rowTop = (baseline) => Math.round(baseline - L.baselineOffset);
+      const fullRow = (baseline) =>
+        this._pushRect(0, rowTop(baseline), width, L.lineH, BG_COLOR);
+
+      if (ed.cmdline) {
+        // `:`, `/`, `?` prompt with the text typed so far, like a TUI cmdline.
+        fullRow(msgBaseline);
+        const promptCps = Array.from(`${ed.cmdline.firstc || ''}${ed.cmdline.prompt || ''}`);
+        const textCps = Array.from(ed.cmdline.text || '');
+        const promptX = L.marginX;
+        this._drawRun(promptX, msgBaseline, promptCps, STATUS_COLOR);
+        this._drawRun(promptX + this._cellsOf(promptCps) * this.cellW, msgBaseline, textCps, FG);
+        const caretCell = this._cellsOf(promptCps) +
+          this._cellsOf(textCps.slice(0, ed.cmdline.cpPos || 0));
+        cmdlineCaretX = Math.round(promptX + caretCell * this.cellW);
+      } else if (ed.messages && ed.messages.length) {
+        // Message area: vim draws these in the command area and lets them grow
+        // upward; we do the same, painting the background so they stay legible.
+        const all = [];
+        for (const msg of ed.messages) {
+          const color = ERROR_MESSAGE_KINDS.has(msg.kind) ? MESSAGE_ERROR_COLOR
+            : (msg.kind === 'return_prompt' ? STATUS_COLOR : FG);
+          for (const line of msg.text.replace(/\n+$/, '').split('\n')) all.push({ line, color });
+        }
+        const maxLines = Math.max(1, Math.floor((msgBaseline - L.marginY) / L.lineH));
+        const shown = all.slice(-maxLines);
+        const topBaseline = msgBaseline - (shown.length - 1) * L.lineH;
+        for (let i = 0; i < shown.length; i++) fullRow(topBaseline + i * L.lineH);
+        for (let i = 0; i < shown.length; i++) {
+          this._drawLine(topBaseline + i * L.lineH, Array.from(shown[i].line), 0, shown[i].color);
+        }
+      }
+
+      // Status row: mode + buffer on the left, pending keys on the right.
+      if (ed.statusLabel) {
+        this._drawLine(statusBaseline, Array.from(ed.statusLabel), 0, STATUS_COLOR);
+      }
+      // `showcmd` (pending keys) goes on the right, but not while the cmdline
+      // is open: nvim reports the ':' there and the cmdline already shows it.
+      if (ed.showcmd && !ed.cmdline) {
+        const cps = Array.from(ed.showcmd);
+        const x = width - L.marginX - this._cellsOf(cps) * this.cellW;
+        this._drawRun(x, statusBaseline, cps, FG);
+      }
     }
 
-    // Caret: thin bar in insert-like modes, solid block otherwise.
-    if (this.focused && this.caretPhase === 0) {
+    // Caret: cmdline caret wins; otherwise thin bar (insert-like) or block.
+    if (cmdlineCaretX >= 0 && this.focused && this.caretPhase === 0) {
+      const statusBaseline = height - Math.round(this.fontPx * 0.45);
+      const baseline = statusBaseline - L.lineH;
+      this._pushRect(cmdlineCaretX,
+        Math.round(baseline - atlas.capHeight),
+        Math.max(1, Math.round(this.dpr)),
+        Math.round(atlas.capHeight + atlas.descent), FG);
+    } else if (!ed.cmdline && this.focused && this.caretPhase === 0) {
       const { vrow } = this._visualPos();
       const baseline = L.firstBaseline + (vrow - ed.scroll) * L.lineH;
       const cells = this._columnOf(L.segs[vrow], ed.col);
@@ -992,6 +1102,10 @@ async function connectNvim(renderer) {
   });
   window.nvimApi.onState((state) => {
     src.applyState(state);
+    renderer.invalidate();
+  });
+  window.nvimApi.onUi((patch) => {
+    src.applyUi(patch);
     renderer.invalidate();
   });
   window.nvimApi.onReset((payload) => {

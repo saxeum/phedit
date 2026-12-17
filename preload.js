@@ -15,5 +15,6 @@ contextBridge.exposeInMainWorld('nvimApi', {
   onLines: (cb) => ipcRenderer.on('nvim:lines', (_e, delta) => cb(delta)),
   onState: (cb) => ipcRenderer.on('nvim:state', (_e, state) => cb(state)),
   onReset: (cb) => ipcRenderer.on('nvim:reset', (_e, payload) => cb(payload)),
+  onUi: (cb) => ipcRenderer.on('nvim:ui', (_e, patch) => cb(patch)),
   onExit: (cb) => ipcRenderer.on('nvim:exit', (_e, reason) => cb(reason)),
 });

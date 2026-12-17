@@ -27,6 +27,8 @@ module.exports = async function run({ win, app }) {
       lines: s.lines, row: s.row, col: s.col, byteCol: s.byteCol, mode: s.mode,
       name: s.name, cursorStyle: s.cursorStyle, status: s.statusLabel,
       grid: [s.gridCols, s.gridRows],
+      cmdline: s.cmdline, messages: s.messages.map((m) => [m.kind, m.text]),
+      showcmd: s.showcmd, visibleRows: window.__textRenderer.layout.visibleRows,
     };
   })()`);
 
@@ -137,19 +139,10 @@ module.exports = async function run({ win, app }) {
   // 7. a longer buffer, wrapping + scrolling
   await press(['g', 'g']);
   const bigCommand = ':call setline(1, map(range(1,200), {i,v -> "line " .. v .. " " .. repeat("x", v % 40)}))<CR>';
-  console.log('  sending:', JSON.stringify(bigCommand));
-  console.log('  mode before big command:', await js('window.__textRenderer.source.mode'),
-    'cursor:', await js('JSON.stringify([window.__textRenderer.source.row, window.__textRenderer.source.col])'));
   await js(`window.nvimApi.input(${JSON.stringify(bigCommand)})`);
   await sleep(400);
   s = await state();
   const truth = await js('window.nvimApi.reload().then((p) => p.lines.length)');
-  if (s.lines.length !== 200) {
-    const messages = await js(`window.nvimApi.execLua('return vim.fn.execute("messages")', [])`);
-    console.log('  nvim messages:', JSON.stringify(messages).slice(0, 400));
-    console.log('  cmdline:', await js(`window.nvimApi.execLua('return vim.fn.getcmdline()', [])`));
-    console.log('  cmdtype:', await js(`window.nvimApi.execLua('return vim.fn.getcmdtype()', [])`));
-  }
   check('200-line buffer replaced the text', s.lines.length === 200,
     { cached: s.lines.length, nvim: truth, mode: s.mode });
   await press(['G']);
@@ -163,8 +156,93 @@ module.exports = async function run({ win, app }) {
   await sleep(250);
   await shot('nvim-normal.png');
 
+  // 8. command line: prompt, typed text, cursor position, abort with Esc
+  await press([':']);
+  await sleep(120);
+  s = await state();
+  check('cmdline opens with the ":" prompt', s.mode === 'c' && s.cmdline && s.cmdline.firstc === ':', s);
+  await type('set number');
+  await sleep(150);
+  s = await state();
+  check('cmdline shows typed text and position',
+    s.cmdline && s.cmdline.text === 'set number' && s.cmdline.pos === 10, s.cmdline);
+  await press(['ArrowLeft', 'ArrowLeft']);
+  await sleep(120);
+  s = await state();
+  check('cmdline cursor moves with Left', s.cmdline && s.cmdline.pos === 8, s.cmdline);
+  await shot('nvim-cmdline.png');
+  await press(['Escape']);
+  await sleep(150);
+  s = await state();
+  check('Esc aborts the cmdline', s.mode === 'n' && !s.cmdline, s);
+
+  // 9. errors land in the message area, and are not swallowed
+  await press([':']);
+  await type('boguscommand');
+  await press(['Enter']);
+  await sleep(250);
+  s = await state();
+  check('error is shown in the message area',
+    s.messages.some(([kind, text]) => kind === 'emsg' && /^E492/.test(text)), s.messages);
+  await shot('nvim-error.png');
+
+  // 10. :echo output, and long output keeps its earlier lines
+  await press([':']);
+  await type('echo "hello there"');
+  await press(['Enter']);
+  await sleep(250);
+  s = await state();
+  check(':echo shows its output', s.messages.some(([, text]) => text === 'hello there'), s.messages);
+
+  await js(`window.nvimApi.input(${JSON.stringify(':lua for i=1,8 do print("line " .. i) end<CR>')})`);
+  await sleep(350);
+  s = await state();
+  check('long output keeps earlier lines',
+    s.messages.some(([, text]) => text === 'line 1') &&
+    s.messages.some(([, text]) => text === 'line 8'), s.messages.map(([k, t]) => [k, t.slice(0, 12)]));
+  await press(['Enter']);   // dismiss the hit-enter prompt, as in vim
+  await sleep(200);
+
+  // 11. :w writes the document, :wq writes it and quits the app
+  const docPath = s.name;
+  check('document has a name (so :w works)', typeof docPath === 'string' && docPath.length > 0, docPath);
+  const before = fs.existsSync(docPath) ? fs.readFileSync(docPath, 'utf8') : null;
+  await press([':']);
+  await type('w');
+  await press(['Enter']);
+  await sleep(400);
+  s = await state();
+  const written = fs.existsSync(docPath) ? fs.readFileSync(docPath, 'utf8') : null;
+  check(':w writes the buffer to disk',
+    written !== null && written !== before && written.split('\n')[0] === s.lines[0], {
+      written: written && written.slice(0, 40),
+      firstLine: s.lines[0],
+    });
+  check(':w reports the write in the message area',
+    s.messages.some(([, text]) => /written/.test(text)), s.messages);
+
+  // :wq -> nvim exits -> main quits the app. Assert from the quit event.
+  const failedBeforeQuit = results.filter((r) => r.startsWith('FAIL'));
   console.log(results.join('\n'));
-  const failed = results.filter((r) => r.startsWith('FAIL'));
-  console.log(failed.length ? `${failed.length} FAILED` : 'all nvim checks passed');
-  app.exit(failed.length ? 1 : 0);
+  console.log(failedBeforeQuit.length ? `${failedBeforeQuit.length} FAILED` : 'all nvim checks passed');
+  if (failedBeforeQuit.length) {
+    console.log(`${failedBeforeQuit.length} FAILED`);
+    app.exit(1);
+    return;
+  }
+
+  const timeout = setTimeout(() => {
+    console.log('FAIL :wq did not quit the app');
+    app.exit(1);
+  }, 5000);
+  app.once('will-quit', () => {
+    clearTimeout(timeout);
+    const after = fs.existsSync(docPath) ? fs.readFileSync(docPath, 'utf8') : '';
+    console.log(after.split('\n')[0] === s.lines[0]
+      ? 'ok   :wq wrote the document and quit the app'
+      : `FAIL :wq did not write the document (${JSON.stringify(after.slice(0, 40))})`);
+  });
+  await press([':']);
+  await type('wq');
+  await press(['Enter']);
 };
