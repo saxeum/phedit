@@ -26,10 +26,16 @@ Every behaviour change gets an assertion in the harness that drives the real app
 with real key events:
 
 ```bash
+npm test              # lint + unit + protocol + functional (frame snapshots)
+npm run nvim          # Neovim's own grid: numbers, ~, statusline, mode line
+npm run test:render   # GPU/pixel invariants and the recorded frames
 npm run test:editor   # built-in editor: editing + navigation
-npm run nvimtest      # Neovim engine: end-to-end, synthetic keys
 node tools/nvim-probe.js
 ```
+
+The tests assert on the frame as text (the grid rows, the caret, the cmdline,
+the message area) rather than on screenshots; `docs/testing.md` explains the
+harness and the rules for adding a spec.
 
 Every bug found through a screenshot or manual poke becomes a test case. Bugs
 already caught this way: surrogate-pair splitting of nerd font icons, a wrong
@@ -42,6 +48,8 @@ The renderer is the point of this project. Keep these invariants:
 
 - Glyphs are rasterised by Chromium at the exact device-pixel size and drawn 1:1
   with `GL_NEAREST`; never scale, blur, or resample a glyph quad.
+  `npm run test:render` asserts this (quad size == texel span) and compares two
+  recorded frames.
 - One glyph per cached tile, cropped to its ink box plus a 1px guard band; up to
   four quarter-pixel phases, no fractional-pen rounding of columns.
 - Premultiplied compositing in sRGB with `ONE, ONE_MINUS_SRC_ALPHA`; no MSAA, no
@@ -57,9 +65,15 @@ If a visual change cannot be shown correct in a zoomed screenshot
 the built-in `Editor` and `NvimSource` (`lines`, `row`, `col`, `scroll`, plus
 optional `handleKey`, `insertText`, `setCursorAt`, `noteGrid`, `cursorStyle`,
 `statusLabel`). Changes to layout, caret or scrolling must be exercised against
-both (`npm run test:editor` and `npm run nvimtest`).
+both (`npm run test:editor` and `npm test`).
 
 ## 5. Architecture constraints
+
+- The renderer is split into `src/` modules, loaded as classic scripts in
+  dependency order (`index.html`) and exported to `window.Phedit`; Node tests
+  `require()` the same files. Pure logic (keys, editor, layout, nvim source)
+  must stay free of DOM and GL access at load time so `npm run test:unit` can
+  use it. Details in `docs/testing.md`.
 
 - Renderer is sandboxed with context isolation: no Node, no `ipcRenderer`
   directly. New channels go through `preload.js` and are small and explicit.
@@ -69,7 +83,43 @@ both (`npm run test:editor` and `npm run nvimtest`).
 - No user config and no files touched without the user asking: `nvim --embed -n
   -u NONE -i NONE`, read-only except on an explicit `:w`.
 
-## 6. Style
+## 6. Latency and text fidelity are the product
+
+The project is pointless if typing feels slow or text is not exact. Both are
+measured, not asserted by hand:
+
+- `npm run test:perf` - keydown to the first frame that *shows* the change
+  (p50/p95), split into the engine leg and the draw, plus the CPU cost of a
+  full-screen frame, compared with `test/perf/baseline.json`. Current p50:
+  1.8 ms buffer insert, 5.9 ms `:terminal` (Neovim's `REFRESH_DELAY 10` is the
+  floor there). The ceiling is one 60 Hz frame. Re-record with
+  `npm run test:perf:update` only when a change is meant to move the numbers,
+  and say why in the commit.
+- Draw on arrival (`paintNow()`), never on the next animation frame: that alone
+  was 4 ms of buffer echo latency.
+- `npm run test:render` - includes a test that reads the framebuffer back and
+  compares it, pixel for pixel, with a plain 2D canvas drawing the same glyph at
+  the same device size and pen position. It currently differs by **0** on every
+  channel for `g a W e`. Anything that resamples, shifts, re-blends or rounds
+  differently fails there.
+
+No new feature is done until both are green. When in doubt, measure first:
+`PERF_TEST=1 npm run test:perf` and `PHEDIT_DUMP=1 npm run test:render`. Pixel
+checks read the drawing buffer, not screenshots: `capturePage()` invents ghosts.
+
+The protocol, latency and harness lessons that cost real time are collected in
+`docs/learnings.md`; read it before changing the engine or the renderer. The
+short version: verify in Neovim first, measure then attribute then fix, and say
+what will happen to any code you write for the architecture we are leaving.
+
+## 7. Recorded protocol fixtures
+
+The grid UI is built against batches recorded from a real Neovim
+(`npm run fixtures`, byte-identical check with `npm run fixtures:check`), not
+against assumptions. When a session's expected screen changes on purpose,
+re-record it; when it changes on its own, that is information about Neovim.
+
+## 8. Style
 
 - No emojis anywhere (code, comments, docs, commits).
 - CommonJS, 2-space indent, semicolons, single quotes; no new dependencies

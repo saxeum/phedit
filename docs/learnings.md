@@ -1,0 +1,158 @@
+# Learnings
+
+Everything below cost time to find, was verified against a real Neovim rather
+than guessed, and is now enforced by a test or written into a plan. Read this
+before touching the engine, the renderer or the test harness.
+
+## Verify in Neovim first
+
+1. `:terminal` leaves you in **Terminal-Normal (`nt`)**, not Terminal-Job. `i`
+   enters `t`. Neovim's own `test/functional/terminal/buffer_spec.lua` says so.
+   A "slow terminal" report turned out to be a missing `i` plus the throttle
+   below, not phedit.
+2. `:w {file}` writes a copy but does **not** rename the buffer and does **not**
+   clear `'modified'`. `:saveas` does both. Both were asserted wrongly at first.
+3. `-n` leaves `'swapfile'` at its default; it only stops swap files being
+   written. `-i NONE` *does* show up in `'shadafile'`.
+4. `:e` / `:e!` **detach** buffer callbacks (`on_detach` fires), then fire
+   `BufReadPost`/`BufEnter` for the same buffer. Code that only re-attaches when
+   the buffer *changes* silently loses every later edit.
+5. `nvim_win_set_cursor` clamps to the end of the line; a click past the end of a
+   short line lands on the last character, not "past" it.
+
+## Protocol facts that shaped the design
+
+6. `--embed` without an attached UI **never consumes input**: `nvim_input` queues
+   forever and blocking requests such as `nvim_get_mode` hang. Attach a UI
+   before sending a key.
+7. **Requests are deferred while a prefix key is pending.** `g`, `r`, `m`, `"`,
+   a count and a text object all leave nvim inside its command loop, where
+   `nvim_get_mode` and even `nvim_exec_lua` are not answered until the command
+   completes. A per-keystroke oracle therefore cannot poll state; it races the
+   read against a timeout and treats a pending key as "nothing changed yet".
+   This is also why the app must never issue a request on the redraw path.
+8. A command **typed on the cmdline** sends `msg_clear` then `msg_show` with
+   `replace_last=false`; the same command through `nvim_exec_lua` sends
+   `replace_last=true`. Message assertions must type the command.
+9. Neovim throttles terminal **buffer** updates: `REFRESH_DELAY 10` in
+   `terminal.c`, applied by `refresh_timer_cb`. A TUI pays the same 10 ms, so
+   `:terminal` echo has a floor of roughly 6-13 ms. The renderer cannot draw a
+   cell that nvim has not produced yet.
+10. `grid_line` cells are `[text(, hl_id(, repeat))]`: an omitted `hl_id` means
+    "same as the previous cell **in this call**", `repeat` repeats the cell, the
+    right half of a double-width glyph is `''`, and a short array leaves the rest
+    of the row untouched.
+
+## Latency: measure, attribute, then fix
+
+11. A latency metric must measure the frame that **shows** the change, not the
+    first frame after the key. The first version did the latter and reported a
+    flat ~4 ms for everything, including a terminal that felt slow.
+12. Measure **one key in flight at a time**. With pipelined typing an echo can be
+    caused by the previous key, which makes per-key attribution meaningless.
+    Split the sample into the engine leg (`keydown -> update arrives`) and the
+    draw (`update -> painted`); that is what tells you which layer to fix.
+13. Waiting for the next `requestAnimationFrame` to draw cost up to 16 ms.
+    Painting as soon as an update arrives (`paintNow()`) took buffer echo from
+    5.6 to 1.8 ms p50 and terminal echo from 12.6 to 5.9 ms. Draw on arrival;
+    let rAF handle caret blinking.
+14. Optimise only what the measurement implicates. I started coalescing the
+    buffer-delta push path before attributing the terminal cost; it turned out
+    the throttle and the rAF wait were the causes. That coalescing is now labelled
+    transitional in `grid-ui.md` and will be deleted with the buffer path.
+15. A full-screen frame (28 rows of text, ~4 000 cells) costs ~0.2-0.3 ms of CPU.
+    Rendering is not the bottleneck; do not "optimise" the renderer to fix
+    perceived input lag.
+
+## Tests and harness
+
+16. A test that cannot run twice is not a test: the first version reused
+    `/tmp/phedit-nvimtest.txt` and failed 7 of 26 checks on the second run.
+    Fresh engine, fresh document, per test.
+17. Compare the *eventual* state, not a guessed delay. Every `await sleep(120)`
+    is a flake waiting to happen.
+17a. An `expect()` whose condition does not include the field under test matches
+    the pre-action state and returns immediately. Three separate tests "failed"
+    because the wait said `caret: {row}` while the assertion was about `col`.
+17b. Synthetic mouse events need pacing. Press, drag and release in a single
+    event-loop turn do not select in Neovim; it needs the press processed before
+    the drag. Space them like a real drag (40 ms is plenty).
+18. Input can leak across a `clear()`: a keystroke or click queued for the old
+    engine could be handed to the new one, and a late push from a superseded
+    engine could overwrite the fresh view. Gate every push on the engine
+    generation and drain renderer->main IPC (a ping round trip) around the
+    restart. The symptom was "the engine ignored a key" in an unrelated test.
+19. Capture page-side errors in the harness. An exception inside a keydown
+    handler silently drops the key and looks like an engine bug.
+20. A pending test that never runs rots. `pending()` here runs the test and
+    *fails if it passes*, so it is a real reminder. Validate retry logic with
+    mutation: re-introducing the `new_last` delete count must fail the oracle
+    twice, so retries cannot hide a real divergence.
+21. A renderer test must keep the caret off the sampled row: a block caret is
+    drawn as a filled cell with the glyph in the background colour, so sampling
+    under it compares an inverted image and reports a max diff of 186.
+
+## Rendering fidelity
+
+21a. Declaring a `@font-face` does not load it. Canvas silently substitutes the
+    regular face for `bold`/`italic` until `document.fonts.load('bold …')` has
+    resolved, so an atlas built earlier looks fine but is not bold. Load every
+    face at boot and assert `document.fonts.check` for each.
+21b. `capturePage()` shows compositor ghosts: stale glyphs from earlier frames
+    overlap the current text in screenshots, while `gl.readPixels` of the same
+    frame is clean. Trust pixel reads; treat a ghost in a screenshot (or a
+    golden) as a capture artefact before hunting a renderer bug.
+22. The claim is literal and now tested: read the framebuffer back and compare
+    it, pixel for pixel, with a plain 2D canvas drawing the same glyph at the
+    same device size and pen position. It differs by **0** on every channel for
+    `g a W e`. Anything that resamples, shifts or re-blends fails there.
+23. Monofur's advance is exactly `0.5em`, so cells are fractional at many sizes.
+    Four quarter-pixel phases plus snapping to whole pixels is what keeps the
+    result identical to Chromium's rasteriser. A tile is an ink box plus one
+    pixel of guard, never a scaled cell: `l` at 32 px is 14 px wide.
+24. Palette-only pixels are a useful invariant: background exactly `#24283b`,
+    full-coverage ink, antialiased values strictly between. It catches sRGB and
+    blending mistakes that a "looks fine" screenshot cannot.
+
+17c. A grid row is rstripped: `:set ` is read back as `:set`, and a trailing
+    space typed on a shell prompt is invisible. Assert on visible content
+    (`:set`), or observe something else that moves (the terminal caret).
+
+## Constants and layout
+
+26a. `src/constants.js` exports an explicit `api` object. Adding a constant to
+    the module but not to that object gives `undefined` at the point of use; with
+    arithmetic that becomes `NaN`, and `Math.max(1, NaN)` is `NaN`. Symptoms are
+    silent: nvim keeps the old grid size, nothing throws. Check the export list
+    first, and guard arithmetic with `|| 0`.
+26b. Layout is cached, not recomputed per frame. A stale layout (a NaN row count,
+    a missed size change) looks like "the feature does nothing" rather than a
+    crash; expose the geometry in `snapshot().metrics` so a test can assert it.
+
+## Startup-only protocol data
+
+27. Highlight definitions and mode info are sent **once at startup**. Anything
+    that resets the UI model (an engine restart, a reload) must carry them over,
+    or the app draws in the default colour with no error anywhere. Text
+    snapshots cannot see it because the cell ids are unchanged; sample pixels.
+27b. `vim.fn.synID()` is not an oracle for "is syntax active": it returned 0 on a
+    buffer whose cells clearly carried syntax highlights. The cells are the truth.
+
+## Engine callbacks and coalescing
+
+27a. A Lua error inside an nvim callback is **drawn by the screen you are wiring
+    up**: a coalesced flush that read a buffer after a terminal job exited raised,
+    and the terminal showed the Lua stack trace plus "Press ENTER", which looks
+    like a terminal bug. Guard callbacks with `nvim_buf_is_valid` and `pcall`.
+27b. Coalescing deltas per event-loop turn is safe if you merge the *union* of the
+    changed ranges and read the current content once: the view transitions from
+    the pre-turn state to the post-turn state. It took a terminal flood from 384
+    line pushes to 4.
+
+## Process
+
+25. State the fate of transitional code the moment you write it (keep / delete in
+    phase N). Otherwise an optimisation for the old architecture quietly becomes
+    a permanent liability.
+26. When a requirement is a product requirement (latency, fidelity), make it a
+    measured gate with a recorded baseline, not a sentence in a README.

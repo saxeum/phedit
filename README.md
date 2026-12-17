@@ -4,10 +4,16 @@ A minimal Electron app: an editable text box rendered with **WebGL 2** in
 **Monofur Nerd Font Mono**, using the **Tokyo Night Storm** palette (`#24283b`
 background, `#c0caf5` foreground).
 
+With Neovim as the engine the palette is a **highlight set** applied by the
+engine (Normal, Comment, String, Statement, Type, StatusLine, LineNr, Pmenu,
+Diff*, plus the ANSI terminal colours) together with `syntax on` and
+`filetype plugin indent on`, which a stock instance does not enable. It is only
+applied when you have no `colorscheme`: your own theme wins.
+
 ```bash
 npm install
 npm start          # built-in editor
-npm run nvim       # Neovim (headless, over msgpack-rpc) as the editing engine
+npm run nvim       # Neovim's screen, drawn as a cell grid (msgpack-rpc)
 ```
 
 ## Engines
@@ -135,7 +141,8 @@ appear as monochrome silhouettes from the fallback font).
 | Path | Purpose |
 | --- | --- |
 | `main.js` | window, colour profile / LCD-text switches, menu, IPC bridge |
-| `renderer.js` | glyph atlas, layout, WebGL 2 renderer, editor, nvim source |
+| `renderer.js` | boot: fonts, engine attach, animation loop, test surface |
+| `src/` | modules: constants, keys, editor, nvim source, layout, shaders, atlas, renderer, document |
 | `nvim-rpc.js` | ~100-line msgpack-rpc client (requests/notifications) |
 | `nvim-backend.js` | spawns `nvim --embed`, Lua push wiring, input/resize/cursor |
 | `preload.js` | sandboxed `contextBridge` API for the Neovim engine |
@@ -148,15 +155,33 @@ appear as monochrome silhouettes from the fallback font).
 | `tools/editortest.js` | assertion checks for editing and navigation |
 | `tools/typetest.js` | type a script by synthetic key events, then screenshot |
 | `tools/scrolltest.js` | long buffer: scroll, wrap and caret placement |
-| `tools/nvimtest.js` | end-to-end assertions against the real app with Neovim |
 | `tools/nvim-probe.js` | standalone probes of the RPC protocol (no Electron) |
+| `test/fixtures/ui/` | real `ext_linegrid` redraw batches (`npm run fixtures`) |
+| `tools/capture-ui.js` | records those batches from a real nvim, deterministically |
+| `tools/lint.js` | project rules: no emoji, DEBUG-gated logs, dual-mode modules |
+| `test/render/golden/` | recorded frames for the rendering regressions |
+| `.github/workflows/test.yml` | lint, unit, rpc (nvim matrix), engine (xvfb), render |
+| `test/unit/` | pure-logic tests (keys, editor, nvim source, layout), `node --test` |
+| `test/rpc/` | msgpack-rpc framing (fake child) and the nvim backend lifecycle |
+| `test/oracle/` | `record.js`: print what a plain nvim does with a key sequence |
+| `test/engine/` | functional spec harness: frame snapshots, `describe`/`it`, `expect` |
+| `test/engine/specs/` | 17 specs (incl. oracle and render): buffer, caret, cmdline, messages, modes, wrap, scroll, file, resize, multibyte, keys, quit |
+| `docs/testing.md` | how the tests work and how to add one |
+| `docs/plan.md` | milestones, status, and what has been learned so far |
+| `docs/learnings.md` | every hard-won protocol, latency and test lesson, in one place |
+| `docs/grid-ui.md` | the grid UI: phases, protocol, findings (`PHEDIT_UI=grid`) |
+| `docs/customization.md` | user config, plugins and the keybinding policy |
+| `docs/*.png` | screenshots of real Neovim: the acceptance reference |
 
 Dev knobs: `DEBUG=1 npm start` forwards renderer console output and prints font
 metrics; `SHOT=/tmp/x.png npm start` renders, captures a screenshot and quits.
 `ZOOM=0.75` overrides the starting font size.
 
-Tests: `npm run test:editor` (built-in editor) and `npm run nvimtest` (Neovim
-engine, drives the real window with synthetic keys).
+Tests: `npm test` runs lint, unit, protocol and the functional suite (the app
+with Neovim as the engine, driven with synthetic keys and asserted on frame
+text); `npm run test:render` adds the GPU/pixel invariants and goldens;
+`npm run test:editor` covers the built-in editor. Tiers, conventions and how to
+add a spec are in [docs/testing.md](docs/testing.md).
 
 ## Changing the palette or typeface
 

@@ -103,8 +103,8 @@ user opens another file (`:e other.txt`).
 One trap in applying the delta: the old range is `[firstline, lastline)` and the
 **delete count is `lastline - firstline`**. `new_lastline` is the end of the *new*
 range, not a count — using it as the delete count makes deletions no-ops (the app
-had exactly that bug for an afternoon; `tools/nvimtest.js` caught it because `dd`
-left the buffer unchanged).
+had exactly that bug for an afternoon; the engine specs caught it because `dd`
+left the buffer unchanged (`test/engine/specs/buffer_spec.js`).
 
 ## Client library notes (and why this app ships its own 100-line client)
 
@@ -242,8 +242,13 @@ grid is a natural fit if/when we go that way.
   offsets first).
 - Grid size (columns/rows) follows the window via `nvim_ui_try_resize`, so nvim's
   idea of the window matches what is drawn.
-- `npm run nvimtest` drives the real app with synthetic key events and asserts 16
-  behaviours end to end; `npm run test:editor` does the same for the built-in editor.
+- `npm test` drives the real app with synthetic key events and asserts the drawn
+  frame as text (`test/engine/`, see `docs/testing.md`); `npm run test:editor`
+  does the same for the built-in editor.
+- A command typed on the cmdline and the same command sent through
+  `nvim_exec_lua` produce *different* `msg_show` events: the typed one sends
+  `msg_clear` first and `replace_last=false`, the RPC one sends
+  `replace_last=true`. Assertions about the message area must type the command.
 
 ## Configuration used
 
