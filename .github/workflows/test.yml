@@ -37,8 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - run: npm ci
@@ -52,13 +52,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        nvim: ['v0.11.3', stable, nightly]
+        nvim: ['v0.11.3', stable]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.nvim == 'nightly' }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
@@ -83,6 +82,36 @@ jobs:
       - run: npm ci
       - run: npm run test:rpc
 
+  rpc-nightly:
+    # Informational: protocol drift shows up here, and it never blocks a merge.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install Neovim (nightly)
+        run: |
+          set -e
+          case "${{ runner.os }}" in
+            Linux) asset=nvim-linux-x86_64.tar.gz ;;
+            macOS) asset=nvim-macos-arm64.tar.gz ;;
+          esac
+          curl -fsSL -o /tmp/nvim.tar.gz \
+            "https://github.com/neovim/neovim-releases/releases/download/nightly/$asset"
+          mkdir -p "$HOME/nvim"
+          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+      - run: nvim --version
+      - run: npm ci
+      - run: npm run test:rpc
+
   engine:
     # Gating, on the Neovim the fixtures were recorded with. It needs only `lint`
     # so a non-blocking rpc failure on nightly cannot skip the gate.
@@ -94,8 +123,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
@@ -147,8 +176,8 @@ jobs:
     continue-on-error: true
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Install Neovim (stable)
@@ -188,8 +217,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Install Neovim (${{ env.NVIM_PINNED }})
@@ -206,3 +235,14 @@ jobs:
           PHEDIT_DSF: '2'
       # Machine-relative, compared with the recorded baseline (1.5x slack).
       - run: npm run test:perf
+
+  test:
+    # The single required status check (the branch protection rule names it), the
+    # same shape as a one-job workflow: it only reports that the gating tiers are
+    # green. Informational jobs (rpc-nightly, engine-latest) are deliberately not
+    # in `needs`.
+    needs: [lint, rpc, engine, render]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "all gating tiers green"
