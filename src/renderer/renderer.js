@@ -11,7 +11,6 @@
     ? {
       constants: require('./constants'),
       textRenderer: require('./text-renderer'),
-      nvimSource: require('./nvim-source'),
       gridSource: require('./grid-source'),
     }
     : window.Phedit;
@@ -51,41 +50,13 @@
     // sent before the page is listening is lost.
 
     // The main process coalesces pushes per event-loop turn, so a burst of
-    // terminal output arrives as an array of deltas that must be applied in
-    // order, and one state.
-    window.nvimApi.onLines((payload) => {
-      for (const delta of (Array.isArray(payload) ? payload : [payload])) {
-        renderer.perf.pushes.lines++;
-        src.applyDelta(delta);
-      }
-      renderer.noteChange();
-      renderer.invalidate();
-      renderer.paintNow();
-    });
-    window.nvimApi.onState((state) => {
-      renderer.perf.pushes.state++;
-      src.applyState(state);
-      renderer.noteChange();
-      syncTitle(src);
-      renderer.invalidate();
-      renderer.paintNow();
-    });
-    // Grid channel: one patch per flush. All queued patches are applied in
-    // order, then the frame is painted once.
+    // terminal output arrives as an array of patches that must be applied in
+    // order.
     window.nvimApi.onGrid((payload) => {
       for (const patch of (Array.isArray(payload) ? payload : [payload])) {
         renderer.perf.pushes.grid++;
         src.applyEvents(patch);
       }
-      renderer.noteChange();
-      syncTitle(src);
-      renderer.invalidate();
-      renderer.paintNow();
-    });
-    window.nvimApi.onReset((payload) => {
-      if (!payload) return;
-      src.lines = payload.lines && payload.lines.length ? payload.lines : [''];
-      src.applyState(payload.state);
       renderer.noteChange();
       syncTitle(src);
       renderer.invalidate();
@@ -101,10 +72,8 @@
     if (!started || !started.ok) {
       throw new Error(started && started.reason ? started.reason : 'nvim:start failed');
     }
-    src.lines = started.lines && started.lines.length ? started.lines : [''];
     src.gridCols = src.gridCols || cols;
     src.gridRows = src.gridRows || rows;
-    src.applyState(started.state);
 
     renderer.source = src;
     renderer.setGridMode(Boolean(src.state));
@@ -136,14 +105,13 @@
     let lastDpr = window.devicePixelRatio || 1;
 
     window.__boot = 'renderer-ready';
-    const engine = new URLSearchParams(location.search).get('engine');
-    if (engine === 'nvim' && window.nvimApi) {
-      await connectNvim(renderer).catch((err) => {
-        // Surfaced by the test harness so a failed attach is a clear failure.
-        window.__nvimError = err && err.message ? err.message : String(err);
-        console.warn('nvim engine unavailable, using the built-in editor:', err && err.message);
-      });
-    }
+    // Neovim is the engine. The built-in editor remains only as the fallback
+    // source if the engine cannot be attached.
+    await connectNvim(renderer).catch((err) => {
+      // Surfaced by the test harness so a failed attach is a clear failure.
+      window.__nvimError = err && err.message ? err.message : String(err);
+      console.warn('nvim engine unavailable, using the built-in editor:', err && err.message);
+    });
 
     const frame = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -170,10 +138,48 @@
     // Exposed for debugging from devtools only.
     window.__textRenderer = renderer;
 
+    // The last settled buffer state read from the engine. A prefix key (`g`,
+    // `r`, ...) leaves Neovim operator-pending, where it defers every request
+    // except nvim_get_mode; the snapshot then keeps this state unchanged. Reset
+    // on restart so a fresh document starts empty.
+    let lastBuffer = { lines: [], bufferRow: 0, byteCol: 0, modified: false, name: '', mode: null };
+
     // Test surface (test/engine/harness.js). Two operations: assert on a frame,
     // and restart the engine so no test inherits the previous one's buffer.
     window.__phedit = {
-      snapshot: () => renderer.snapshot(),
+      // The grid frame plus the engine's buffer state, read on demand. The app
+      // itself only draws the grid; buffer text, cursor, 'modified' and name
+      // exist for the frame snapshot and the oracle.
+      async snapshot() {
+        const frame = renderer.snapshot();
+        if (!renderer.gridMode) return frame;
+        try {
+          const buf = await window.nvimApi.snapshot();
+          if (buf) {
+            if (buf.blocking) {
+              // A prefix key is pending: the text, cursor and mode have not
+              // settled (nvim_get_mode reports the half-entered command, e.g.
+              // 'R' for a pending `r`), so keep the last settled state. The
+              // oracle does the same: a deferred read is "no state yet".
+            } else {
+              lastBuffer = {
+                lines: buf.lines,
+                bufferRow: buf.state.row - 1,
+                byteCol: buf.state.col,
+                modified: buf.state.modified,
+                name: buf.state.name,
+                mode: buf.state.mode,
+              };
+            }
+            Object.assign(frame, lastBuffer);
+            if (frame.exited) frame.name = renderer.source.name || '';
+          }
+        } catch { /* engine gone: the grid frame is all there is */ }
+        return frame;
+      },
+
+      // Grid-only frame: no RPC round trip, for latency polling (test/perf).
+      gridSnapshot: () => renderer.snapshot(),
 
       // Render-tier hooks (test/render): what was pushed to the GPU, and pixels.
       instances() {
@@ -292,17 +298,11 @@
         const src = renderer.source;
         if (src.reset) src.reset();
         if (src instanceof GridSource) {
-          // Drop the previous buffer's chrome before the fresh snapshot lands.
-          src.applyUi({ cmdline: null, message: null, showcmd: '' });
-          src.lines = started.lines && started.lines.length ? started.lines : [''];
           // Grid mode: let the next render tell nvim the size it can draw.
           src.gridCols = L.grid ? 0 : L.maxCols;
           src.gridRows = L.grid ? 0 : L.visibleRows;
-          src.scroll = 0;
-          src.wantVCol = -1;
-          src.exited = false;
-          src.applyState(started.state);
         }
+        lastBuffer = { lines: [], bufferRow: 0, byteCol: 0, modified: false, name: '', mode: null };
         renderer.invalidate();
         return { ok: true };
       },

@@ -81,9 +81,10 @@ module.exports = ({
 
     it('keeps font zoom on the app modifier and Ctrl out of it', async () => {
       const before = await snapshot();
-      // Ctrl belongs to Neovim: it must not zoom, and it must reach the engine.
+      // Ctrl belongs to Neovim: it must not zoom. (What Neovim does with
+      // <C-=> is its business; forwarding is asserted in the test above.)
       await press({ key: '=', ctrl: true });
-      await expect({ lines: [''], mode: 'n' });
+      await expect({ lines: [''] });
       eq((await snapshot()).metrics.fontPx, before.metrics.fontPx, 'Ctrl-= did not zoom');
 
       // Cmd (meta) is ours.

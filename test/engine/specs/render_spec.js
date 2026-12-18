@@ -25,10 +25,18 @@ const ROOT = path.join(__dirname, '..', '..');
 module.exports = ({
   describe, it, beforeEach, press, js, expect, snapshot, win, ok, eq,
 }) => {
-  // This spec runs without NVIM: the line renderer is the built-in editor's
-  // path now. Seed it directly instead of through the engine.
+  // The app always runs Neovim now, but this spec exercises the renderer's line
+  // path, which belongs to the built-in editor. Swap the engine source for a
+  // local Editor and seed it directly.
   const seedEditor = (lines, row = 0, col = 0) => js(`(() => {
     const r = window.__textRenderer;
+    // Always start from a fresh line-mode source: the app attaches the engine
+    // at boot, and a late grid patch must not leave this spec in grid mode.
+    r.source = new window.Phedit.editor.Editor();
+    r.setGridMode(false);
+    // The caret is a solid quad; draw it regardless of window focus so the
+    // quad assertions do not depend on the test runner having focus.
+    r.focused = true;
     r.source.lines = ${JSON.stringify(lines)};
     r.source.row = ${Number(row)};
     r.source.col = ${Number(col)};
@@ -39,7 +47,7 @@ module.exports = ({
     return 'ok';
   })()`);
 
-  // No engine here: an empty buffer between tests.
+  // An empty buffer between tests.
   beforeEach(() => seedEditor(['']));
 
   const pixelIt = PIXELS

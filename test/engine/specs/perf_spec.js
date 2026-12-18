@@ -24,7 +24,8 @@ const BASELINE_FILE = path.join(__dirname, '..', '..', 'perf', 'baseline.json');
 const FRAME_MS = 1000 / 60;
 
 module.exports = ({
-  describe, it, beforeEach, clear, press, type, cmd, lua, expect, waitFor, snapshot, js, ok, sleep,
+  describe, it, beforeEach, clear, press, type, cmd, lua, expect, waitFor, snapshot,
+  gridSnapshot, js, ok, sleep,
 }) => {
   beforeEach(clear);
 
@@ -153,12 +154,13 @@ module.exports = ({
       // advance.
       const echoes = [];
       for (const ch of 'echo phedit') {
-        const before = await snapshot();
+        const before = await gridSnapshot();
         const at = performance.now();
         await press(ch);
-        // Poll tightly: `waitFor`'s 20 ms granularity would dominate the number.
+        // Poll tightly: `waitFor`'s 20 ms granularity would dominate the number,
+        // and a full snapshot would add an RPC round trip to every poll.
         for (let i = 0; i < 1500; i++) {
-          const f = await snapshot();
+          const f = await gridSnapshot();
           if (f.caret.row > before.caret.row
             || (f.caret.row === before.caret.row && f.caret.col > before.caret.col)) break;
           await sleep(2);
@@ -174,9 +176,8 @@ module.exports = ({
       ok(echo.p95 < FRAME_MS * 4, `terminal echo p95 ${echo.p95.toFixed(2)} ms under 4 frames`);
 
       // A flood of output, like `ls` in a big directory: time from Enter to the
-      // last line being *visible*, and what the push path costs. The suspect for
-      // terminal slowness is the per-delta push (get_lines + state + IPC), not
-      // rendering - frame cost is measured separately below.
+      // last line being *visible*, and what the grid push path costs. Rendering
+      // is measured separately below.
       await reset();
       const typedAt = Date.now();
       await type('seq 1 400');
@@ -193,11 +194,11 @@ module.exports = ({
       const flood = stats(after.render);
       console.log(`     terminal flood: settle=${settled} ms frames=${flood.n} `
         + `frame mean=${flood.mean.toFixed(2)} max=${flood.max.toFixed(2)} ms `
-        + `pushes: lines=${after.pushes.lines} state=${after.pushes.state} ui=${after.pushes.ui}`);
+        + `pushes: grid=${after.pushes.grid}`);
       ok(flood.mean < FRAME_MS, `flood frame mean ${flood.mean.toFixed(2)} ms under a frame`);
       // Report the push volume: this is the number the grid rewrite must not
       // make worse, and the number to batch if it is the bottleneck.
-      ok(after.pushes.lines >= 1, 'line pushes were recorded');
+      ok(after.pushes.grid >= 1, 'grid pushes were recorded');
 
       // Typing *after* the flood, with the terminal's scrollback full: this is
       // where "terminal feels slow after ls" would show up. Same paced keys as

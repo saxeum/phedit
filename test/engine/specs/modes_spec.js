@@ -73,7 +73,10 @@ module.exports = ({
     it('operator-pending mode shows the pending operator', async () => {
       await ex('call setline(1, ["one", "two"])');
       await press('d');
-      const frame = await waitFor((f) => f.mode === 'no', 'operator-pending');
+      // The mode comes from the engine and the caret from the grid; wait for
+      // both, or the caret can still be the normal-mode block.
+      const frame = await waitFor((f) => f.mode === 'no' && f.gridMode === 'operator',
+        'operator-pending');
       eq(lastRow(frame).trim(), 'd', 'the pending operator on the last row');
       ok(frame.caret.style !== 'block', 'the caret reflects the pending operator');
 
@@ -85,7 +88,10 @@ module.exports = ({
 
     it('command-line mode puts the caret on the last row', async () => {
       await press(':');
-      const frame = await waitFor((f) => f.mode === 'c', 'command-line mode');
+      // The mode comes from the engine and the caret from the grid; wait for
+      // both, or the mode can be 'c' before the grid has moved the caret.
+      const frame = await waitFor((f) => f.mode === 'c' && f.caret.row === f.visibleRows - 1,
+        'command-line mode');
       eq(frame.caret.row, frame.visibleRows - 1);
       await press('Escape');
       await expect({ mode: 'n' });

@@ -20,9 +20,6 @@ if (process.env.PHEDIT_DSF) {
   app.commandLine.appendSwitch('force-device-scale-factor', process.env.PHEDIT_DSF);
 }
 
-// NVIM=1 npm start  ->  Neovim as the editing engine (see docs/nvim-rpc.md)
-const USE_NVIM = Boolean(process.env.NVIM);
-
 // The document Neovim opens. See src/document.js for the precedence rules.
 const documentFile = () => resolveDocument({
   env: process.env,
@@ -48,24 +45,15 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
-// Engine pushes are coalesced per event-loop turn. A terminal (`:terminal`,
-// `ls`, build logs) emits one on_lines per changed line, and a page that
-// receives 386 line pushes plus 386 state pushes in 113 ms spends its time in
-// IPC instead of drawing. Order is preserved: deltas are applied in the order
-// they were queued, and only the newest state per turn matters.
-const pendingPush = { lines: [], state: null, grid: [] };
+// Grid patches are coalesced per event-loop turn. A terminal (`:terminal`, `ls`,
+// build logs) emits a burst of redraws, and a page that receives one IPC message
+// per patch spends its time in IPC instead of drawing. Order is preserved:
+// patches are applied in the order they were queued.
+const pendingPush = { grid: [] };
 let pushScheduled = false;
 
 function flushPush() {
   pushScheduled = false;
-  if (pendingPush.lines.length) {
-    send('nvim:lines', pendingPush.lines);
-    pendingPush.lines = [];
-  }
-  if (pendingPush.state) {
-    send('nvim:state', pendingPush.state);
-    pendingPush.state = null;
-  }
   if (pendingPush.grid.length) {
     send('nvim:grid', pendingPush.grid);
     pendingPush.grid = [];
@@ -78,10 +66,8 @@ function schedulePush() {
   setImmediate(flushPush);
 }
 
-function queuePush(kind, payload) {
-  if (kind === 'lines') pendingPush.lines.push(payload);
-  else if (kind === 'state') pendingPush.state = payload;
-  else pendingPush.grid.push(payload);
+function queuePush(payload) {
+  pendingPush.grid.push(payload);
   schedulePush();
 }
 
@@ -115,17 +101,7 @@ async function bootNvim(file, args, timeoutMs = STARTUP_TIMEOUT_MS) {
     file: file || documentFile(),
     args: args || nvimArgs(),
     startupTimeoutMs: timeoutMs,
-    onLines: (delta) => { if (current()) queuePush('lines', delta); },
-    onState: (state) => { if (current()) queuePush('state', state); },
-    onGrid: (patch) => { if (current()) queuePush('grid', patch); },
-    onReload: async () => {
-      if (!current() || !nvim) return;
-      // A full snapshot supersedes anything still queued for the old buffer.
-      pendingPush.lines.length = 0;
-      pendingPush.state = null;
-      pendingPush.grid.length = 0;
-      send('nvim:reset', await nvim.snapshot());
-    },
+    onGrid: (patch) => { if (current()) queuePush(patch); },
     onExit: (info) => {
       // A restart superseded this child; its exit is not the app's exit.
       if (!current()) return;
@@ -189,14 +165,19 @@ async function startEngine(file) {
 
 function registerNvimIpc() {
   ipcMain.handle('nvim:start', async (_event, { cols, rows }) => {
-    if (nvim) return { ok: true, engine: nvim.version, ...(await nvim.snapshot()) };
+    if (nvim) return { ok: true, engine: nvim.version };
     // Re-attach the UI at the size the renderer actually needs.
     nvim = await startEngine();
     nvim.resize(cols, rows);
-    return { ok: true, engine: nvim.version, ...(await nvim.snapshot()) };
+    return { ok: true, engine: nvim.version };
   });
 
-  ipcMain.handle('nvim:snapshot', async () => (nvim ? nvim.snapshot() : null));
+  // A restart can close the engine while a snapshot is in flight; that is not
+  // an error to the caller, it just has no state to report.
+  ipcMain.handle('nvim:snapshot', async () => {
+    if (!nvim) return null;
+    try { return await nvim.snapshot(); } catch { return null; }
+  });
 
   // Test barrier: an invoke is ordered after every `send` that came before it,
   // so awaiting this means all queued input has been handed to the engine.
@@ -217,7 +198,7 @@ function registerNvimIpc() {
       return { ok: false, reason: err && err.message ? err.message : String(err) };
     }
     nvim.resize(cols, rows);
-    return { ok: true, engine: nvim.version, ...(await nvim.snapshot()) };
+    return { ok: true, engine: nvim.version };
   });
   ipcMain.on('nvim:input', (_event, keys) => { if (nvim) nvim.input(keys); });
   ipcMain.on('nvim:paste', (_event, text) => { if (nvim) nvim.paste(text); });
@@ -279,7 +260,6 @@ function createWindow() {
   if (process.env.DEBUG) query.debug = '1';
   if (process.env.ZOOM) query.zoom = process.env.ZOOM;
   if (process.env.PHEDIT_BOLD) query.bold = '1';
-  if (USE_NVIM) query.engine = 'nvim';
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'),
     Object.keys(query).length ? { query } : undefined);
 
@@ -319,7 +299,7 @@ app.whenReady().then(() => {
     { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }] },
   ]));
 
-  if (USE_NVIM) registerNvimIpc();
+  registerNvimIpc();
   createWindow();
 
   app.on('activate', () => {

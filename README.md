@@ -17,8 +17,7 @@ LineNr, Pmenu, Diff*, plus the ANSI terminal colours) with `syntax on` and
 
 ```bash
 npm install
-npm run nvim       # the product: Neovim's screen, drawn as a cell grid
-npm start          # built-in editor: a renderer test bed, no Neovim needed
+npm start          # Neovim's screen, drawn as a cell grid
 ```
 
 ## Parity with a terminal
@@ -67,13 +66,12 @@ plugins, no user config, no shada, no swap files.
 
 ## Controls
 
-With `npm run nvim` every key goes to Neovim (only Cmd is intercepted, for font
-size). Clicking and dragging are forwarded as mouse events. Paste is a bracketed
-`nvim_paste`.
+Every key goes to Neovim (only Cmd is intercepted, for font size). Clicking and
+dragging are forwarded as mouse events. Paste is a bracketed `nvim_paste`.
 
-`npm start` is the built-in editor: arrows/Home/End/Tab/Enter/Backspace, click to
-place the caret, Cmd/Ctrl+V to paste, `Cmd/Ctrl + - 0` for font size. It exists to
-exercise the renderer without Neovim.
+The built-in editor is no longer a launch mode: it survives only as the
+renderer's fallback source and as the test bed for the line-drawing path
+(`npm run test:editor`, `render_spec`).
 
 ## How the quality is achieved
 

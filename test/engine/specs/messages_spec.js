@@ -59,13 +59,15 @@ module.exports = ({
       ok(frame.grid.some((line) => line === 'line 1'), 'the first page starts at line 1');
 
       // Space pages through `-- More --` (Enter scrolls a line at a time). When
-      // the output ends, Neovim clears the message area: there is no prompt for
-      // a paged message.
+      // the output ends, Neovim clears the message area. Some versions end at
+      // the hit-enter prompt instead (0.13 does; 0.11 cleared it), so dismiss
+      // that if it is there before waiting for the empty area.
       for (let i = 0; i < 8; i++) {
         const current = await snapshot();
         if (!current.grid.some((line) => /^(-- More --|line 1)$/.test(line))) break;
         await press(' ');
       }
+      if ((await snapshot()).grid.some((line) => /^Press ENTER/.test(line))) await press('Enter');
       await waitFor((f) => !f.grid.some((line) => /^(Press ENTER|-- More --)/.test(line)),
         'the message area to clear after paging');
     });

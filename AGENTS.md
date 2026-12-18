@@ -27,7 +27,7 @@ with real key events:
 
 ```bash
 npm test              # lint + unit + protocol + functional (frame snapshots)
-npm run nvim          # Neovim's own grid: numbers, ~, statusline, mode line
+npm start             # Neovim's own grid: numbers, ~, statusline, mode line
 npm run test:render   # GPU/pixel invariants and the recorded frames
 npm run test:editor   # built-in editor: editing + navigation
 node tools/nvim-probe.js
@@ -61,11 +61,10 @@ If a visual change cannot be shown correct in a zoomed screenshot
 
 ## 4. Both engines keep working
 
-`src/renderer/renderer.js` has two interchangeable text sources with the same contract:
-the built-in `Editor` and `NvimSource` (`lines`, `row`, `col`, `scroll`, plus
-optional `handleKey`, `insertText`, `setCursorAt`, `noteGrid`, `cursorStyle`,
-`statusLabel`). Changes to layout, caret or scrolling must be exercised against
-both (`npm run test:editor` and `npm test`).
+`src/renderer/renderer.js` has two text sources with the same contract: the
+built-in `Editor` (fallback and line-renderer test bed) and `GridSource` (the
+engine's `ext_linegrid` cell model). Changes to layout, caret or scrolling must
+be exercised against both (`npm run test:editor` and `npm test`).
 
 ## 5. Architecture constraints
 
@@ -79,9 +78,9 @@ both (`npm run test:editor` and `npm test`).
 - Renderer is sandboxed with context isolation: no Node, no `ipcRenderer`
   directly. New channels go through `src/preload/preload.js` and are small and
   explicit.
-- Neovim specifics (input processing, `on_lines` signature, byte vs cell
-  columns, blocking requests) are documented in `docs/nvim-rpc.md`; update it
-  when the protocol handling changes.
+- Neovim specifics (input processing, byte vs cell columns, blocking requests)
+  are documented in `docs/nvim-rpc.md`; update it when the protocol handling
+  changes.
 - No user config and no files touched without the user asking: `nvim --embed -n
   --clean -n`, read-only except on an explicit `:w`.
 

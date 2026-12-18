@@ -12,12 +12,10 @@ contextBridge.exposeInMainWorld('nvimApi', {
   input: (keys) => ipcRenderer.send('nvim:input', keys),
   paste: (text) => ipcRenderer.send('nvim:paste', text),
   resize: (cols, rows) => ipcRenderer.send('nvim:resize', cols, rows),
-  reload: () => ipcRenderer.invoke('nvim:snapshot'),
+  /** Buffer text, cursor, mode, 'modified' and name, read on demand (tests). */
+  snapshot: () => ipcRenderer.invoke('nvim:snapshot'),
   ping: () => ipcRenderer.invoke('nvim:ping'),
   execLua: (code, args) => ipcRenderer.invoke('nvim:exec-lua', code, args),
-  onLines: (cb) => ipcRenderer.on('nvim:lines', (_e, delta) => cb(delta)),
-  onState: (cb) => ipcRenderer.on('nvim:state', (_e, state) => cb(state)),
-  onReset: (cb) => ipcRenderer.on('nvim:reset', (_e, payload) => cb(payload)),
   onGrid: (cb) => ipcRenderer.on('nvim:grid', (_e, patches) => cb(patches)),
   mouse: (button, action, modifier, row, col) =>
     ipcRenderer.send('nvim:mouse', button, action, modifier, row, col),
