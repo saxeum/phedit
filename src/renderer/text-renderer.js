@@ -44,7 +44,7 @@
   class TextRenderer {
     /**
      * @param {HTMLCanvasElement} canvas
-     * @param {Editor|NvimSource} [source] text source; a local Editor by default
+     * @param {Editor|GridSource} [source] text source; a local Editor by default
      */
     constructor(canvas, source) {
       this.canvas = canvas;
@@ -147,7 +147,7 @@
       this.rev = 0;
       this.perf = {
         key: [], paint: [], push: [], render: [], pending: [],
-        pushes: { lines: 0, state: 0, ui: 0, grid: 0 },
+        pushes: { grid: 0 },
       };
 
       window.addEventListener('resize', () => this.invalidate());
@@ -201,7 +201,7 @@
       this.perf.push.length = 0;
       this.perf.render.length = 0;
       this.perf.pending.length = 0;
-      this.perf.pushes = { lines: 0, state: 0, ui: 0, grid: 0 };
+      this.perf.pushes = { grid: 0 };
     }
 
     invalidate() {
@@ -948,8 +948,9 @@
      */
     /**
      * The frame as cells. `grid` is Neovim's screen (numbers, `~`, statusline,
-     * mode line, messages), `cells` carries the highlight ids for attribute
-     * assertions, and the buffer fields still come from the state channel.
+     * mode line, messages) and `cells` carries the highlight ids for attribute
+     * assertions. Buffer text, buffer cursor, `mode`, `modified` and `name` are
+     * filled in by the renderer's async snapshot, which reads them on demand.
      */
     _gridSnapshot() {
       const ed = this.source;
@@ -966,21 +967,21 @@
           style: ed.cursorStyle,
           shape: ed.style.shape,
         },
-        lines: ed.lines.slice(),
-        mode: ed.mode,
+        lines: [],
+        mode: null,
         gridMode: ed.gridMode,
         status: null,
         showcmd: '',
         cmdline: null,
         messages: [],
         exited: Boolean(ed.exited),
-        bufferRow: ed.text.row,
-        byteCol: ed.byteCol,
+        bufferRow: 0,
+        byteCol: 0,
         scroll: 0,
         visibleRows: grid.height,
         gridCols: grid.width,
         name: ed.name || '',
-        modified: Boolean(ed.modified),
+        modified: false,
         metrics: {
           dpr: this.dpr,
           fontPx: this.fontPx,

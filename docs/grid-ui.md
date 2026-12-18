@@ -260,9 +260,8 @@ highlight with a background.
 ## 7. Mouse and scrolling
 
 * Click/drag/wheel: `nvim_input_mouse(button, action, modifier, 0, row, col)`
-  with grid coordinates. `nvim_win_set_cursor`, `cpIndex`, `byteOffset` leave
-  the input path (they stay in `src/renderer/nvim-source.js` and the oracle tests until
-  phase 6).
+  with grid coordinates. `nvim_win_set_cursor`, `cpIndex` and `byteOffset` leave
+  the input path entirely.
 * `grid_scroll` keeps the model in sync; `zz`/paging need no extra work.
 * Optional later: `win_viewport` + smooth scrolling interpolation.
 
@@ -486,9 +485,9 @@ pending; exiting the shell and `:q!` is the working path.
 * Delete for the nvim path: the buffer-delta drawing, `chromeRows`,
   `_renderLines` usage, `cmdline`/`messages`/`showcmd`/`statusLabel` drawing,
   `NvimSource`, `nvim_win_set_cursor`, the `PHEDIT_UI` flag.
-* `snapshot()` loses or keeps: `lines`/`bufferRow`/`byteCol`/`mode` stay (the Lua
-  state channel and the oracle use them), `cmdline`/`messages`/`showcmd`/
-  `statusLabel` are replaced by grid assertions; `grid` becomes the primary.
+* `snapshot()` loses or keeps: `lines`/`bufferRow`/`byteCol`/`mode` stay (read
+  on demand for the oracle), `cmdline`/`messages`/`showcmd`/`statusLabel` are
+  replaced by grid assertions; `grid` becomes the primary.
 * Migrate the specs that assert chrome (`cmdline`, `messages`, `showcmd`,
   `modes` status labels) to `grid`/`cells`. Keep `wrap`/`scroll` invariants only
   for the built-in editor (`tools/editortest.js`), since wrapping is now
@@ -508,8 +507,9 @@ Done so far:
   cmdline/message parsing is deleted from the backend, along with the `nvim:ui`
   IPC channel, `preload.onUi`, and the renderer's patch handler.
 * `nvim:set-cursor` is deleted: the nvim input path is `nvim_input_mouse` only.
-* `render_spec` now runs **without NVIM** and seeds the built-in editor directly:
-  the line renderer is the editor's path, not nvim's. Goldens re-recorded.
+* `render_spec` swaps the engine source for the built-in editor and seeds it
+  directly: the line renderer is the editor's path, not nvim's. Goldens
+  re-recorded.
 * `perf_spec` measures the **grid**: frame mean 1.0 ms (was 0.23 for the line
   path), buffer echo p50 2.1 ms, and terminal echo measured properly at last -
   waiting for the terminal caret to advance gives p50 18.7 ms / p95 21.5 ms,
@@ -524,13 +524,12 @@ Also done:
 * **The local chrome drawing is deleted.** `render()` no longer draws a cmdline,
   message area, status row or `showcmd`; Neovim draws all of them as cells. The
   line renderer is now only the built-in editor's, with its caret and placeholder.
-* **The nvim state channel is what remains**, and it is named for what it is
-  (`src/renderer/nvim-source.js`): buffer text (coalesced), buffer cursor, mode, name,
-  `'modified'` - the frame snapshot and the oracle need exactly that. Drawing is
-  the grid's alone.
+* **The nvim state channel is gone.** The grid is the only channel the app
+  consumes; buffer text, buffer cursor, mode, name and `'modified'` are read on
+  demand for the frame snapshot and the oracle. Drawing is the grid's alone.
 * Dead constants (`STATUS_COLOR`, `MESSAGE_ERROR_COLOR`, `ERROR_MESSAGE_KINDS`)
   and the `nvim:ui`/`nvim:set-cursor` channels are gone.
-* `npm run nvim` is now the grid UI (the `nvim:grid` alias was removed).
+* `npm start` is now the grid UI (the `nvim:grid` alias was removed).
 
 **No caret in a terminal, no navigator, tab completion (reported):** three
 separate things. The caret was a real bug: `mode_info.attr_id` was applied
@@ -579,7 +578,7 @@ baseline (grid frame mean 1.0 ms, buffer echo p50 2.1 ms, terminal echo p50
 
 | Spec | Phase 2-5 | Phase 6 |
 | --- | --- | --- |
-| `buffer`, `cursor`, `multibyte`, `file`, `write`, `keys`, `quit` | unchanged (state channel) | unchanged; add screen assertions where useful |
+| `buffer`, `cursor`, `multibyte`, `file`, `write`, `keys`, `quit` | unchanged (state channel) | unchanged; buffer state is read on demand |
 | `cmdline` | unchanged | rewritten against grid rows |
 | `messages` | unchanged | rewritten: message text is cells, `return_prompt` row |
 | `modes` | unchanged | status label → `-- INSERT --` in the grid |

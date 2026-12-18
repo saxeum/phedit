@@ -8,7 +8,7 @@ Investigation notes, measured on macOS 26 / Electron 39 / Neovim 0.11.3
 
 It works, and it is fast. Two viable architectures:
 
-| | A. Buffer engine (implemented, `NVIM=1 npm start`) | B. External UI (`ext_linegrid`) |
+| | A. Buffer engine (superseded) | B. External UI (`ext_linegrid`, the engine) |
 | --- | --- | --- |
 | Who owns text, modes, undo, registers, ex commands | Nvim | Nvim |
 | Who owns wrapping, scrolling, caret, drawing | phedit | Nvim (phedit becomes a cell-grid renderer) |
@@ -69,42 +69,24 @@ Other findings:
 Everything an editor does per keystroke costs well under a millisecond; the
 renderer remains the slow part.
 
-## How deltas reach phedit
+## Reading buffer state on demand
 
-`nvim_buf_attach` from Lua is the only way to get callbacks (the RPC API rejects
-`on_lines`/`on_detach`), and the Lua signature in 0.11 is **not** the documented
-"linedata" one:
+The grid is the only channel the app consumes. Buffer text, cursor, mode,
+`'modified'` and name are read on demand for the frame snapshot and the oracle
+(`snapshot()` in `src/main/nvim-backend.js`), not pushed on every edit.
 
-```
-on_lines("lines", buf, changedtick, firstline, lastline, new_lastline, old_byte_size)
-```
+Ask the mode FIRST. A prefix key (`g`, `r`, `"`, a count, a text object) leaves
+Neovim operator-pending, and it defers every other request until the command
+finishes. Reading the buffer then wedges the pipe: the request is never answered,
+and every later request (including the next keystroke) queues behind it.
+`nvim_get_mode` is the one method answered mid-command, so it reports
+`blocking: true` and the caller keeps the text it already has; the next key
+completes the command and unblocks. gryce's `bridge.js` documents the same wall.
 
-The new text is *not* passed; fetch it inside the callback:
-`nvim_buf_get_lines(buf, firstline, new_lastline, false)`. (Getting this wrong is
-easy: `linedata` is a number, so `#linedata` errors with
-"attempt to get length of local 'linedata' (a number value)".)
-
-Then `vim.rpcnotify(chan, 'phedit:lines', {...})` pushes it to us:
-
-```lua
-local function on_lines(_, b, tick, first, last, new_last)
-  local data = vim.api.nvim_buf_get_lines(b, first, new_last, false)
-  vim.rpcnotify(chan, 'phedit:lines',
-    { tick = tick, first = first, last = last, new_last = new_last, data = data })
-end
-vim.api.nvim_buf_attach(buf, false, { on_lines = on_lines })
-```
-
-Cursor, mode, modified flag and file name have no push API, so install autocmds
-(`CursorMoved`, `CursorMovedI`, `ModeChanged`, `TextChanged`, `TextChangedI`,
-`BufEnter`) that `rpcnotify` a state object. `BufEnter` also re-attaches when the
-user opens another file (`:e other.txt`).
-
-One trap in applying the delta: the old range is `[firstline, lastline)` and the
-**delete count is `lastline - firstline`**. `new_lastline` is the end of the *new*
-range, not a count — using it as the delete count makes deletions no-ops (the app
-had exactly that bug for an afternoon; the engine specs caught it because `dd`
-left the buffer unchanged (`test/engine/specs/buffer_spec.js`).
+The old buffer-delta path (`nvim_buf_attach` + `on_lines` + `phedit:lines`) was
+removed with the grid rewrite. Its one lasting lesson: `on_lines` reports the old
+range `[firstline, lastline)`, so the delete count is `lastline - firstline`;
+`new_lastline` is the end of the new range, not a count.
 
 ## Client library notes (and why this app ships its own 100-line client)
 
@@ -248,14 +230,13 @@ grid is a natural fit if/when we go that way.
 
 ## What is wired up in this repo
 
-- `NVIM=1 npm start` (`npm run nvim`) starts the engine; without it the built-in
-  editor is used, so the app has no hard dependency on Neovim being installed.
-- `src/main/main.js` spawns Nvim, forwards renderer input, and pushes `nvim:lines` /
-  `nvim:state` to the window; `src/preload/preload.js` exposes a six-method bridge.
-- `src/renderer/renderer.js` has two interchangeable text sources: the local `Editor` and
-  `NvimSource` (same `lines`/`row`/`col`/`scroll` interface). The renderer keeps
-  ownership of wrap, scroll, caret placement and quality; the caret is a thin bar
-  in insert-like modes and a terminal-style block otherwise.
+- `npm start` starts the engine. Neovim is the only editing engine; the
+  built-in editor remains only as the renderer's fallback source.
+- `src/main/main.js` spawns Nvim, forwards renderer input, and pushes `nvim:grid`
+  patches to the window; `src/preload/preload.js` exposes a small explicit bridge.
+- `src/renderer/renderer.js` has two text sources: the local `Editor` (fallback and
+  line-renderer test bed) and `GridSource` (the engine's cell grid). The renderer
+  keeps ownership of drawing; the caret shape comes from `mode_info_set`.
 - The bottom two rows belong to the engine: the cmdline (or the message area,
   which grows upward over the text like Vim's) and a status row with
   `MODE + buffer` on the left and pending keys on the right.

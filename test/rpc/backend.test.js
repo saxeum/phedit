@@ -1,7 +1,7 @@
 'use strict';
 
 // The Neovim backend driven over real msgpack-rpc: lifecycle, the UI-attach
-// requirement, the push contract (lines/state), and the failure paths.
+// requirement, the grid push contract, and the failure paths.
 //
 // Skipped (not failed) when no nvim is installed: `node --test test/rpc/`
 // still exits 0, so the suite is usable on a machine without Neovim.
@@ -69,13 +69,9 @@ const within = (promise, ms = 3000) => Promise.race([
 
 /** Start an engine with no-op callbacks; the test overrides what it cares about. */
 function start(t, opts = {}) {
-  const calls = { lines: [], states: [], exits: [], errors: [] };
+  const calls = { exits: [], errors: [] };
   const engine = startNvim({
     file: docPath(),
-    onLines: (delta) => calls.lines.push(delta),
-    onState: (state) => calls.states.push(state),
-    onReload: () => {},
-    onUi: () => {},
     onExit: (info) => calls.exits.push(info),
     onError: (reason) => calls.errors.push(reason),
     ...opts,
@@ -205,51 +201,6 @@ test('with a UI attached first, the same input runs', { skip }, async () => {
   }
 });
 
-// --- pushes ---------------------------------------------------------------
-
-test('on_lines reports the new text with the documented signature', { skip }, async (t) => {
-  const { engine, calls } = start(t);
-  const handle = await engine;
-
-  await handle.execLua("vim.api.nvim_buf_set_lines(0, 0, -1, true, {'one', 'two'})");
-  const delta = await waitFor(() => calls.lines.find((d) => d && d.data && d.data.length === 2),
-    'a lines delta');
-
-  assert.deepEqual(delta.data, ['one', 'two']);
-  assert.equal(delta.first, 0);
-  assert.equal(typeof delta.tick, 'number');
-  assert.equal(typeof delta.new_last, 'number');
-});
-
-test('on_lines reports deletions with last - first, not new_last', { skip }, async (t) => {
-  const { engine, calls } = start(t);
-  const handle = await engine;
-
-  await handle.execLua("vim.api.nvim_buf_set_lines(0, 0, -1, true, {'a', 'b', 'c'})");
-  await waitFor(() => calls.lines.find((d) => d && d.data.length === 3), 'the seed delta');
-
-  await handle.execLua("vim.api.nvim_command('2delete')");
-  const delta = await waitFor(() => calls.lines.find((d) => d && d.data.length === 0 && d.last === 2),
-    'the delete delta');
-  assert.equal(delta.first, 1);
-  assert.equal(delta.last, 2, 'old range is [first, last)');
-  assert.equal(delta.new_last, 1, 'new range end, not a count');
-});
-
-test('on_state pushes mode, cursor, modified and name', { skip }, async (t) => {
-  const { engine, calls } = start(t);
-  const handle = await engine;
-
-  await waitFor(() => calls.states.length > 0, 'the initial state push');
-  assert.equal(calls.states[0].mode, 'n');
-
-  handle.input('i');
-  const state = await waitFor(() => calls.states.find((s) => s.mode === 'i'), 'insert mode');
-  assert.equal(state.row, 1, 'row is 1-based on the wire');
-  assert.equal(typeof state.col, 'number');
-  assert.equal(state.name, handle.file);
-});
-
 // --- handles --------------------------------------------------------------
 
 test('real nvim handles decode to integers that key a Map', { skip }, async () => {
@@ -292,19 +243,6 @@ test('real nvim handles decode to integers that key a Map', { skip }, async () =
 
 // --- operations -----------------------------------------------------------
 
-test('setCursor places the cursor and snapshot reports it', { skip }, async (t) => {
-  const { engine } = start(t);
-  const handle = await engine;
-
-  await handle.execLua("vim.api.nvim_buf_set_lines(0, 0, -1, true, {'héllo', 'second'})");
-  handle.setCursor(1, 3);
-
-  const snap = await waitFor(async () => {
-    const s = await handle.snapshot();
-    return s.state.row === 2 ? s : null;
-  }, 'cursor row');
-  assert.equal(snap.state.col, 3, 'byte column, as nvim reports it');
-});
 
 test('resize changes the grid nvim thinks it has', { skip }, async (t) => {
   const { engine } = start(t);
@@ -384,8 +322,6 @@ test('a missing binary rejects instead of hanging', { skip }, async () => {
     await assert.rejects(
       within(startNvim({
         file: path.join(dir, 'x.txt'),
-        onLines: () => {},
-        onState: () => {},
         onError: (reason) => errors.push(reason),
       }), 3000),
       /ENOENT|spawn/i,

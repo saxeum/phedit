@@ -9,124 +9,10 @@ const { spawn } = require('node:child_process');
 const { createClient } = require('nvim-lib');
 const { THEME_LUA } = require('./theme');
 
-// Installed once with nvim_exec_lua. Pushes line deltas and cursor/mode state
-// to `chan` (our own connection).
-//
-// Nvim 0.11 Lua signature is (event, buf, tick, first, last, new_last, bytes):
-// the new text is NOT passed, it has to be read back inside the callback.
+// Installed once with nvim_exec_lua. The grid is the only channel the app
+// consumes; buffer text, cursor and 'modified' are read on demand for the test
+// surface (see snapshot() below), not pushed on every edit.
 const LUA_WIRING = `
-local chan = ...
-
-local group = vim.api.nvim_create_augroup('Phedit', { clear = true })
-local buf = vim.api.nvim_get_current_buf()
-
-local push_state, on_lines, schedule_state
-
-push_state = function()
-  local cur = vim.api.nvim_win_get_cursor(0)
-  vim.rpcnotify(chan, 'phedit:state', {
-    mode = vim.api.nvim_get_mode().mode,
-    row = cur[1],
-    col = cur[2],
-    modified = vim.bo[buf].modified,
-    name = vim.api.nvim_buf_get_name(buf),
-  })
-end
-
--- One delta per event-loop turn, covering the union of the changed ranges.
---
--- Terminal output (a big 'ls', build logs) fires one on_lines per changed line, and
--- reading the range back for each of them is the per-line cost that made
--- terminal output feel heavy. Merging the ranges and reading once per tick has
--- the same effect on the view (the *union* of the changes is replaced by the
--- buffer's current content) for a fraction of the calls.
-local dirty = nil
-local lines_scheduled = false
-
-local function flush_lines()
-  lines_scheduled = false
-  local d = dirty
-  if not d then return end
-  dirty = nil
-  -- The turn can outlive the buffer (a terminal job exits, :bwipeout, :e):
-  -- reading a dead buffer raises, and the error would be *drawn* by the very
-  -- screen we are wiring up.
-  if not vim.api.nvim_buf_is_valid(d.buf) then return end
-  local ok, data = pcall(vim.api.nvim_buf_get_lines, d.buf, d.first, d.new_last, false)
-  if not ok then return end
-  pcall(vim.rpcnotify, chan, 'phedit:lines', {
-    tick = d.tick, first = d.first, last = d.last, new_last = d.new_last, data = data,
-  })
-end
-
-local function schedule_lines()
-  if lines_scheduled then return end
-  lines_scheduled = true
-  vim.schedule(flush_lines)
-end
-
-on_lines = function(_, b, tick, first, last, new_last)
-  if not dirty then
-    dirty = { buf = b, tick = tick, first = first, last = last, new_last = new_last }
-  else
-    dirty.buf = b
-    dirty.tick = tick
-    dirty.first = math.min(dirty.first, first)
-    dirty.last = math.max(dirty.last, last)
-    dirty.new_last = math.max(dirty.new_last, new_last)
-  end
-  schedule_lines()
-  schedule_state()
-end
-
-local state_scheduled = false
-schedule_state = function()
-  if state_scheduled then return end
-  state_scheduled = true
-  vim.schedule(function()
-    state_scheduled = false
-    push_state()
-  end)
-end
-
--- :e / :e! reload the buffer, which *detaches* the buffer callbacks. Re-attach
--- and ask for a full resync, otherwise the reloaded text (and every later edit)
--- would stay invisible to the app while nvim's buffer moved on.
-local attached = true
-local function attach(b)
-  buf = b
-  attached = true
-  vim.api.nvim_buf_attach(b, false, {
-    on_lines = on_lines,
-    on_detach = function(_, detached) if detached == buf then attached = false end end,
-  })
-end
-
-attach(buf)
-
-vim.api.nvim_create_autocmd(
-  { 'CursorMoved', 'CursorMovedI', 'ModeChanged', 'TextChanged', 'TextChangedI', 'BufWritePost' },
-  { group = group, callback = push_state })
-
-vim.api.nvim_create_autocmd('VimLeavePre', {
-  group = group,
-  callback = function() vim.rpcnotify(chan, 'phedit:quit', {}) end,
-})
-
-vim.api.nvim_create_autocmd({ 'BufEnter', 'BufReadPost' }, {
-  group = group,
-  callback = function()
-    local b = vim.api.nvim_get_current_buf()
-    if b ~= buf or not attached then
-      attach(b)
-      vim.rpcnotify(chan, 'phedit:reload', {})
-    end
-    push_state()
-  end,
-})
-
-push_state()
-
 -- A GUI must let Neovim drive the window title: 'title' is off by default, and
 -- without it nvim never says what a terminal window would be called. Setting it
 -- here (after the UI attached) also makes nvim send the current title, because
@@ -174,9 +60,8 @@ function resolveNvim() {
  * @param {object} opts
  * @param {number} [opts.cols]
  * @param {number} [opts.rows]
- * @param {(delta: object) => void} opts.onLines
- * @param {(state: object) => void} opts.onState
- * @param {() => void} opts.onReload
+ * @param {(patch: object) => void} [opts.onGrid]
+ * @param {(info: object) => void} [opts.onExit]
  * @param {(msg: string) => void} [opts.onError]
  */
 // "Factory defaults": `--clean` skips user config and shada, excludes user
@@ -188,7 +73,7 @@ const SAFE_ARGS = ['--embed', '--clean', '-n'];
 
 async function startNvim({
   cols = 80, rows = 24, file = null, args = SAFE_ARGS, startupTimeoutMs = 0,
-  onLines, onState, onReload, onGrid, onExit, onError,
+  onGrid, onExit, onError,
 }) {
   const bin = resolveNvim();
   const startedAt = Date.now();
@@ -216,9 +101,6 @@ async function startNvim({
   // The client does not own the child: phedit spawns it above (it needs the same
   // process for the startup deadline and for liveChildren), so hand it over.
   const rpc = createClient({ proc });
-  rpc.onNotify('phedit:lines', (params) => onLines(params && params[0]));
-  rpc.onNotify('phedit:state', (params) => onState(params && params[0]));
-  rpc.onNotify('phedit:reload', () => onReload && onReload());
 
   // One patch per `flush`. Wire format (see :h ui-events): the notification
   // carries one array of events, and each event is `[name, args, args, ...]` -
@@ -241,9 +123,8 @@ async function startNvim({
   });
 
   const apiInfo = await rpc.request('nvim_get_api_info');
-  const chan = apiInfo[0];
   const version = apiInfo[1].version;
-  debugLog(`ready in ${Date.now() - startedAt}ms (${bin}) chan ${chan}`);
+  debugLog(`ready in ${Date.now() - startedAt}ms (${bin})`);
 
   // A fresh --embed instance with no file starts with an *unloaded* buffer:
   // activate one, otherwise nvim_buf_get_lines returns [] and buffer attach is
@@ -269,25 +150,40 @@ async function startNvim({
 
   // The theme is appended to the wiring: Tokyo Night Storm when the user has no
   // colorscheme, plus `syntax on` / `filetype on`, which a stock instance lacks.
-  await rpc.request('nvim_exec_lua', [LUA_WIRING + THEME_LUA, [chan]]);
+  await rpc.request('nvim_exec_lua', [LUA_WIRING + THEME_LUA, []]);
   if (deadline) clearTimeout(deadline);
   debugLog(`wired up in ${Date.now() - startedAt}ms`);
 
+  // Read buffer text, cursor, mode, 'modified' and name on demand. The app
+  // draws the grid; this exists for the frame snapshot and the oracle.
+  //
+  // Ask the mode FIRST. A prefix key (`g`, `r`, `"`, a count, a text object)
+  // leaves Neovim operator-pending, and it defers every other request until the
+  // command finishes. Reading the buffer then wedges the pipe (gryce's
+  // bridge.js documents the same wall). `nvim_get_mode` is the one method
+  // answered mid-command, so report the mode alone and let the caller keep the
+  // text it already has; the next key completes the command and unblocks.
   const snapshot = async () => {
+    const mode = await rpc.request('nvim_get_mode');
+    if (mode.blocking) {
+      return { blocking: true, lines: null, state: { mode: mode.mode } };
+    }
     const buf = await rpc.request('nvim_get_current_buf');
-    const [lines, cur, modeOpts] = await Promise.all([
+    const [lines, cur, modified, name] = await Promise.all([
       rpc.request('nvim_buf_get_lines', [buf, 0, -1, true]),
       rpc.request('nvim_win_get_cursor', [0]),
-      rpc.request('nvim_get_mode'),
+      rpc.request('nvim_get_option_value', ['modified', { buf }]),
+      rpc.request('nvim_buf_get_name', [buf]),
     ]);
     return {
+      blocking: false,
       lines,
       state: {
-        mode: modeOpts.mode,
+        mode: mode.mode,
         row: cur[0],   // nvim_win_get_cursor returns [row (1-based), col (bytes)]
         col: cur[1],
-        modified: await rpc.request('nvim_get_option_value', ['modified', { buf }]),
-        name: await rpc.request('nvim_buf_get_name', [buf]),
+        modified,
+        name,
       },
     };
   };
@@ -299,9 +195,7 @@ async function startNvim({
     resize: (c, r) => {
       rpc.request('nvim_ui_try_resize', [Math.max(1, c), Math.max(1, r)]).catch(() => {});
     },
-    setCursor: (row, byteCol) => {
-      rpc.request('nvim_win_set_cursor', [0, [row + 1, byteCol]]).catch(() => {});
-    },
+
     paste: (text) => {
       // crlf = true normalises CRLF, phase = -1 means "one complete paste".
       rpc.request('nvim_paste', [text, true, -1]).catch(() => {});

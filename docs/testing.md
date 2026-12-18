@@ -30,7 +30,7 @@ node --test test/unit/layout.test.js            # one unit file
 
 PHEDIT_FILTER='cmdline' npm run test:engine      # JS regex over the full name
 PHEDIT_SPEC=test/engine/specs/buffer_spec.js \
-  PHEDIT_TEST=test/engine/run.js NVIM=1 npx electron .   # one spec, one process
+  PHEDIT_TEST=test/engine/run.js npx electron .   # one spec, one process
 ```
 
 Env vars:
@@ -58,10 +58,10 @@ fake-child framing cases and a real nvim).
 
 * `backend.test.js` drives a **real `nvim --embed`**: version and snapshot, a
   named file is not discarded, `:enew` only without a file, input only runs
-  with a UI attached (both halves asserted), `on_lines` / `on_state` push
-  contract, `setCursor`, `resize`, `execLua`, `command`, `stop()`, and the
-  missing-binary path. Real handles are asserted to decode to integers too, since
-  the ext ids come from `nvim_get_api_info` rather than from us.
+  with a UI attached (both halves asserted), `resize`, `execLua`, `command`,
+  `stop()`, and the missing-binary path. Real handles are asserted to decode to
+  integers too, since the ext ids come from `nvim_get_api_info` rather than from
+  us.
 
 Every test in that file is `skip`ped with a reason when nvim is unavailable, so
 `npm run test:rpc` exits 0 on a machine without Neovim (verified with
@@ -226,14 +226,14 @@ impossible to test without a GPU. It is now split, with the pure parts
 | `src/renderer/constants.js` | palette, metrics, `TAB_SPACES`, `DEBUG` |
 | `src/renderer/keys.js` | `toNvimKeys`, `SPECIAL_KEYS`, `MODE_LABELS` |
 | `src/renderer/editor.js` | the built-in editor |
-| `src/renderer/nvim-source.js` | byte/code-point conversion, `on_lines` deltas, cmdline/message patches |
+| `src/renderer/grid-source.js` | the engine's cell-grid text source: key forwarding, grid size, mouse/paste |
 | `src/renderer/layout.js` | soft wrap, caret <-> visual line, scrolling, cell columns |
 | `src/renderer/shaders.js`, `src/renderer/atlas.js` | GLSL, glyph rasterisation |
 | `src/main/document.js` | which file to open (PHEDIT_FILE > argv > scratch); main process only |
 | `src/renderer/grid.js` | the cell model behind the grid UI (`grid_line`/scroll/clear) |
 | `src/renderer/highlights.js` | `hl_attr_define`/`default_colors_set`/`hl_group_set` resolved for drawing |
 | `src/renderer/ui-events.js` | redraw batch -> grid/highlight/cursor/mode (the only wire-format code) |
-| `src/renderer/grid-source.js` | the nvim source for the grid UI: cell grid plus the buffer-state channel |
+| `src/renderer/grid-source.js` | the nvim source for the grid UI: cell grid, key forwarding, grid size, mouse/paste |
 | `src/renderer/text-renderer.js` | `TextRenderer` (draws, owns the atlas and layout) |
 | `src/renderer/renderer.js` | boot: fonts, engine attach, animation loop, test surface |
 
@@ -376,19 +376,9 @@ with "remove pending()". That is deliberately stricter than Neovim's `pending`
 (which never runs the test) — a pending assertion that starts passing must not
 rot.
 
-Current pendings (11), each with the reason in the spec:
-
-* Ctrl keys never reach the engine (`<C-r>`, `<C-w>`, `<C-f>`, `<C-d>`, `<C-v>`):
-  `_onKeyDown()` returns early for any ctrl/meta key that is not a font-size
-  shortcut. That is one bug with several visible faces: no redo, no paging, no
-  visual-block mode, no literal `<C-v>` insert, no `<C-w>` in the cmdline.
-* Paste never reaches the engine: `NvimSource` has no `insertText()`.
-* The message area is not cleared after the hit-enter prompt is dismissed
-  (Nvim sends no `msg_clear`; the TUI clears its rows).
-* Nvim's viewport commands (`zz`, `zt`, `zb`) do not move our view: the renderer
-  owns scrolling and does not read `win_viewport`.
-* Terminal mode is not rendered.
-* A combining mark takes its own cell instead of sharing the letter's.
+There are no pendings at the moment. The mechanism stays because it is how a
+known gap is recorded without hiding it: add `pending(name, fn)` next to the
+spec, with the reason in a comment, and it fails once the behaviour is fixed.
 
 ## What is not covered yet
 

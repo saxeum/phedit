@@ -27,9 +27,9 @@ const LAST = ['quit_spec.js'];
 // Specs allowed to quit the app: everywhere else an engine exit is reported to
 // the renderer instead, so a crash can be asserted without killing the runner.
 const MAY_QUIT = new Set(LAST);
-// Neovim always runs the grid UI now (the buffer path is gone), so specs need
-// no flag. `render_spec` tests the *renderer's line drawing*, which is the
-// built-in editor's path: it runs without NVIM and seeds the editor directly.
+// Neovim is always the engine, so specs need no flag. `render_spec` tests the
+// *renderer's line drawing*, which is the built-in editor's path: it swaps the
+// engine source for a local Editor and seeds it directly.
 //
 // The customisation specs launch the engine the way a configured user would:
 // `PHEDIT_NVIM_ARGS` points nvim at a fixture init.lua, and the safe-mode spec
@@ -67,8 +67,6 @@ function runSpec(spec) {
       // A document per process; individual tests create their own via clear().
       PHEDIT_FILE: path.join(tmp, `${path.basename(spec, '.js')}.txt`),
       PHEDIT_QUIT_ON_EXIT: MAY_QUIT.has(spec) ? '1' : '',
-      // render_spec exercises the built-in editor, so it must not start nvim.
-      NVIM: spec === 'render_spec.js' ? '' : '1',
     };
 
     console.log(`\n=== ${spec}`);

@@ -74,15 +74,15 @@ module.exports = function createHarness({ win, app }) {
   // --- engine + frame -----------------------------------------------------
 
   const snapshot = () => js('window.__phedit.snapshot()');
+  // Grid-only frame: no RPC round trip, for tight latency polling (test/perf).
+  const gridSnapshot = () => js('window.__phedit.gridSnapshot()');
 
   async function waitForBoot() {
-    // `renderer-ready` is final when the app was started without the engine (the
-    // built-in editor); with an engine it is a step on the way to `ready`.
-    const wantsEngine = await js('location.search.includes("engine=nvim")');
+    // Neovim is always the engine, so `renderer-ready` is only a step on the way
+    // to `ready`.
     for (let i = 0; i < 200; i++) {
       const boot = await js('window.__boot || "start"');
       if (boot === 'ready') return true;
-      if (boot === 'renderer-ready' && !wantsEngine) return true;
       if (boot === 'fonts-ready' || boot === 'renderer-ready') {
         // Renderer up but the engine failed to attach: report it, do not hang.
         const err = await js('window.__nvimError || null');
@@ -95,8 +95,6 @@ module.exports = function createHarness({ win, app }) {
 
   /** Restart the engine on a fresh, uniquely named document. */
   async function clear() {
-    // A spec without the engine (the built-in editor) has nothing to restart.
-    if (!(await js('location.search.includes("engine=nvim")'))) return;
     // Drain first: any input still queued for the old engine must reach it, not
     // the new one. Then restart, then drain again and wait for the fresh view.
     await js('window.nvimApi.ping()');
@@ -153,9 +151,20 @@ module.exports = function createHarness({ win, app }) {
         shiftKey: Boolean(key.shift),
       }
     ));
-    await js(`(() => {
+    // Dispatch, then let the engine consume the key before the caller reads
+    // state. A grid patch bumps `rev`; a prefix key (`g`, `r`, ...) may not
+    // redraw, so a short timeout covers the operator-pending case. Without this
+    // a snapshot can race the input and issue a request Neovim defers until the
+    // command completes (the wedge gryce's bridge.js documents).
+    await js(`(async () => {
+      const r = window.__textRenderer;
+      const before = r ? r.rev : 0;
       for (const event of ${JSON.stringify(events)}) {
         window.dispatchEvent(new KeyboardEvent('keydown', { ...event, bubbles: true, cancelable: true }));
+      }
+      for (let i = 0; i < 20; i++) {
+        if (!r || r.rev !== before) break;
+        await new Promise((resolve) => setTimeout(resolve, 1));
       }
       return 'ok';
     })()`);
@@ -537,7 +546,7 @@ module.exports = function createHarness({ win, app }) {
     // lifecycle
     waitForBoot, clear, cleanup,
     // frame + assertions
-    snapshot, expect, expectUnchanged, expectAppQuit, waitFor,
+    snapshot, gridSnapshot, expect, expectUnchanged, expectAppQuit, waitFor,
     eq, ok, match, pageErrors: drainPageErrors,
     // input
     press, type, click, drag, wheel, ex, lua, cmd, search, js,

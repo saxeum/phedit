@@ -66,18 +66,9 @@ Engine specs present (all in grid mode): `startup`, `buffer`, `cursor`, `cmdline
 `multibyte`, `oracle` (30 fixtures), `render` (4 + 3 tier-gated, line mode),
 `perf` (line mode), `grid` (7), `grid-colour` (5 + 1 pending), `grid-mouse` (10 + 1 pending).
 
-Known gaps, each a `pending()` that fails once it starts passing:
-
-- Ctrl/Meta keys never reach the engine (`_onKeyDown` returns early for every
-  modified key that is not a font-size shortcut) — so `<C-r>`, `<C-w>`, `<C-f>`,
-  `<C-d>`, `<C-v>`, visual-block mode and `<C-v>`-literal all fail.
-- Pasted text never reaches the engine (`NvimSource` has no `insertText()`).
-- The message area is not cleared after the hit-enter prompt is dismissed
-  (Nvim sends no `msg_clear`; the TUI clears its rows).
-- Nvim's own viewport commands (`zz`, `zt`, `zb`) do not move our view: the
-  renderer owns scrolling and does not read `win_viewport`.
-- Terminal mode is not rendered.
-- A combining mark takes its own cell instead of sharing the letter's.
+There are no known gaps recorded as `pending()` at the moment. The mechanism
+stays: a gap is recorded as a pending with its reason, and the suite fails once
+it starts passing.
 
 Not yet asserted at all: mouse selection, DPR != 1, and the `ext_linegrid`
 architecture (architecture B in docs/nvim-rpc.md) does not exist yet.
@@ -112,8 +103,8 @@ architecture (architecture B in docs/nvim-rpc.md) does not exist yet.
   (a fixed-width read throws), a decode failure is fatal to the channel rather
   than a hang, and an unregistered ext type stays `ExtData`.
 - Lifecycle: `--embed` without a UI queues input forever (the reason the app
-  attaches one), `:enew` only when there is no file, `setCursor`, `resize`,
-  `execLua`, `command`, `stop()`.
+  attaches one), `:enew` only when there is no file, `resize`, `execLua`,
+  `command`, `stop()`.
 - Failure: a missing/broken `NVIM_BIN` rejects start instead of hanging.
 - Version gate from `nvim_get_api_info`; skip with a reason when nvim is absent.
 

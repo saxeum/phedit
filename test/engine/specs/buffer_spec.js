@@ -1,8 +1,8 @@
 'use strict';
 
-// Buffer text and deltas: typing, line operations, undo, yank/put, and the
-// whole-buffer replacement that exercises the on_lines delta path.
-// Analogous to Neovim's test/functional/api/buffer_spec.lua.
+// Buffer text: typing, line operations, undo, yank/put, and a whole-buffer
+// replacement. The text is read back from the engine on demand; the grid is
+// what is drawn. Analogous to Neovim's test/functional/api/buffer_spec.lua.
 
 module.exports = ({
   describe, it, beforeEach, clear, press, type, ex, expect, snapshot, waitFor, eq, ok,
@@ -83,7 +83,8 @@ module.exports = ({
     });
 
     it('does not silently drop a deletion of the last line', async () => {
-      // Regression: a wrong delete count in on_lines made deletions no-ops.
+      // Regression: a wrong delete count in the old on_lines delta made
+      // deletions no-ops. The text is read back on demand now.
       await ex('call setline(1, ["a", "b", "c"])');
       await press('G');
       await press('d');

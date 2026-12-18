@@ -3,14 +3,13 @@
 // Dual-mode module: `require()` in Node, `window.Phedit.gridSource` in the
 // renderer. See docs/testing.md.
 //
-// The nvim text source for the grid UI. Two channels coexist during the
-// migration (docs/grid-ui.md):
+// The nvim text source for the grid UI: the `ext_linegrid` cell model.
 //
-//   * the cell grid (`ext_linegrid`): `rows`, `cells`, caret from
-//     `grid_cursor_goto`, shape from `mode_info_set` - this is what is drawn;
-//   * the buffer channel (`nvim_buf_attach` + autocmds): `lines`, buffer
-//     position, `mode`, name, `modified` - this keeps the frame snapshot and the
-//     whole oracle tier working unchanged until phase 6.
+//   * `rows`, `cells`, caret from `grid_cursor_goto`, shape from `mode_info_set`
+//     - this is what is drawn;
+//   * the engine's buffer text, buffer cursor, `mode`, name and `modified` are
+//     read on demand for the test surface (see renderer.js `snapshot()`), not
+//     pushed on every edit.
 //
 // Nothing here talks to WebGL; the renderer draws `state.grid`.
 
@@ -19,44 +18,26 @@
   const deps = IS_NODE
     ? {
       uiEvents: require('./ui-events'),
-      nvimSource: require('./nvim-source'),
       keys: require('./keys'),
     }
     : window.Phedit;
   const { createState, applyBatch, cursorStyle } = deps.uiEvents;
-  const { NvimSource } = deps.nvimSource;
   const { toNvimKeys } = deps.keys;
 
   class GridSource {
     /** @param {{input:Function, resize:Function, mouse:Function}} api */
     constructor(api) {
       this.api = api;
-      // The buffer channel, unchanged: state, text, name, modified.
-      this.text = new NvimSource(api);
-      // The grid channel: what is drawn.
       this.state = createState();
       this.gridCols = 0;
       this.gridRows = 0;
+      // The engine ended (VimLeavePre, :wq, :q). The status row says why.
+      this.exited = false;
+      this.name = '';
     }
 
-    // -- buffer channel (delegated, so the snapshot keeps its old fields) -----
-    get lines() { return this.text.lines; }
-    set lines(value) { this.text.lines = value; }
-    get byteCol() { return this.text.byteCol; }
-    get modified() { return this.text.modified; }
-    get name() { return this.text.name; }
-    get exited() { return this.text.exited; }
-    set exited(value) { this.text.exited = value; }
-    set name(value) { this.text.name = value; }
-    get mode() { return this.text.mode; }
-    get isEmpty() { return false; }
-    applyDelta(delta) { this.text.applyDelta(delta); }
-    applyState(state) { this.text.applyState(state); }
-    applyUi(patch) { this.text.applyUi(patch); }
-    handleKey(e) { return this.text.handleKey(e); }
-
     // -- grid channel --------------------------------------------------------
-    /** Fresh engine: a new grid, and a cleared buffer-channel view. */
+    /** Fresh engine: a new grid, and a cleared exit state. */
     reset() {
       // The highlight table and mode info must survive: a new engine sends them
       // once at startup, and those patches can be applied *before* the restart
@@ -73,7 +54,8 @@
       this.state.title = prev.title;
       this.gridCols = 0;
       this.gridRows = 0;
-      this.text.applyUi({ cmdline: null, message: null, showcmd: '' });
+      this.exited = false;
+      this.name = '';
     }
 
     /** Apply one redraw batch (all events of one `flush`). */
@@ -107,6 +89,14 @@
       this.gridCols = cols;
       this.gridRows = rows;
       this.api.resize(cols, rows);
+    }
+
+    /** DOM keydown -> Nvim key notation; the engine decides what it means. */
+    handleKey(e) {
+      const keys = toNvimKeys(e);
+      if (!keys) return false;
+      this.api.input(keys);
+      return true;
     }
 
     /** A bracketed paste, handled by Neovim (CRLF, multiline, mode). */
