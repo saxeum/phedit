@@ -172,9 +172,12 @@ npm run test:editor # the built-in editor's checks
 23 engine specs assert on frame text and cells rather than pixels; the render
 tier reads the framebuffer back with `gl.readPixels` and compares it with the
 app's own rasterisation; the oracle tier replays key sequences in a plain
-`nvim --embed`. CI pins Neovim 0.11.3 (the version the fixtures were recorded
-with), also runs the rpc tier against stable, and runs the whole engine suite
-against stable and nightly without blocking, so protocol drift is visible.
+`nvim --embed`.
+
+CI is five jobs - lint, rpc, engine on Ubuntu and macOS, render - all against the
+Neovim the fixtures were recorded with (0.11.3), plus a `test` job that exists so
+branch protection has one status check to name. Newer Neovim is tracked by a
+weekly `upstream` workflow instead of extra jobs on every push.
 
 Tiers, conventions and how to add a spec are in [docs/testing.md](docs/testing.md).
 
