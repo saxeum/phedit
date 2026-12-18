@@ -140,9 +140,28 @@ working around the above:
 ```
 
 with `@msgpack/msgpack`'s `encode` and `decodeMultiStream` doing the framing, and
-`nvim_get_api_info` used only to learn the channel id. See `src/main/nvim-rpc.js` (~100
-lines). API ext types (Buffer/Window handles) are plain integers on the wire, which
-is why no "API generation" step is needed.
+`nvim_get_api_info` used only to learn the channel id. See `src/main/nvim-rpc.js`.
+
+Handles leave as plain integers but come back as msgpack **ext** types: the reply
+to `nvim_get_current_win` is `c7 03 01 cd 03 e8` -- ext type 1, whose payload is
+itself a msgpack integer (`cd 03 e8` = 1000). Without a codec a client gets
+`ExtData`, so two calls for one window are not `===`, `Number(win)` is `NaN`, and
+a `win -> grid` Map misses. The client registers a codec for types 0/1/2
+(Buffer/Window/Tabpage, the ids `nvim_get_api_info` reports) whose `decode` is
+`decode(data)` -- *decode the payload*, not read it as a fixed 32-bit word, which
+throws on the two- and three-byte integer encodings nvim actually uses (`cd 03 e8`
+is three bytes). That throw is fatal, not local: it propagates out of the decode
+stream, `_readLoop`'s catch rejects **every** pending request and closes the
+channel, so the symptom is "everything stopped", not a hang on one call.
+
+The codec is decoder-only in the app: requests send the integer handles the
+decoder produced, and `request()`/`notify()` call `encode()` with the default
+codec. Its `encode` returns `null` (declines) rather than throwing so a codec
+could survive an encoder that did use it -- msgpack's encoder offers *arrays and
+maps* to every registered encoder first, so a throwing `encode` would reject any
+request carrying a table. Numbers never reach the codec (the encoder writes them
+before trying extensions), so a literal `0` is not a hazard. A type that is not
+registered stays `ExtData` -- the codec does not silently integerise it.
 
 Cursor columns come back as **byte offsets**, not cells or code points: on the line
 `héllo 世界!` the byte column after `Héllo` is 7 while the cell column is 5. Convert

@@ -56,15 +56,17 @@ Env vars:
 * `client.test.js` uses a **fake child process** (two `PassThrough` streams) so
   framing can be tested exactly: msgid pairing with out-of-order responses,
   error responses, notification dispatch, malformed and unknown frames ignored,
-  multi-message chunks and messages split across chunks, ext handles as
-  integers, and every failure mode (spawn error, exit, stream end, `close()`,
-  `EPIPE` on stdin). This is where the "a missing `nvim` must reject instead of
-  hanging" guarantee lives.
+  multi-message chunks and messages split across chunks, ext handles decoded to
+  integers (`Number`-typed, `===` for one window, keyable in a Map, decoded not
+  read at a fixed width), and every failure mode (spawn error, exit, stream end,
+  `close()`, `EPIPE` on stdin). This is where the "a missing `nvim` must reject
+  instead of hanging" guarantee lives.
 * `backend.test.js` drives a **real `nvim --embed`**: version and snapshot, a
   named file is not discarded, `:enew` only without a file, input only runs
   with a UI attached (both halves asserted), `on_lines` / `on_state` push
   contract, `setCursor`, `resize`, `execLua`, `command`, `stop()`, and the
-  missing-binary path.
+  missing-binary path. Real handles are asserted to decode to integers too, since
+  the ext ids come from `nvim_get_api_info` rather than from us.
 
 Every test in that file is `skip`ped with a reason when nvim is unavailable, so
 `npm run test:rpc` exits 0 on a machine without Neovim (verified with

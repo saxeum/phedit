@@ -53,7 +53,7 @@ restart.
 npm test                       # lint + unit + rpc + engine
   lint         63 files                                          PASS
   test/unit   102 tests   ~150 ms    no Electron, no nvim        PASS
-  test/rpc     34 tests    ~4 s      real nvim, no Electron      PASS
+  test/rpc     41 tests    ~4 s      real nvim, no Electron      PASS
   test/engine  23 files   150 pass, 0 pending, 9 tier-gated      PASS
 npm run test:render  (PIXEL_TEST=1)   8 + 5 assertions, 2 goldens, 1 pending   PASS
 npm run test:perf    (PERF_TEST=1)    echo p50 1.8 ms / p95 2.9 ms PASS
@@ -105,7 +105,11 @@ against real nvim:
 - msgid pairing with out-of-order pipelined responses, error responses,
   notification dispatch, unknown methods and malformed frames ignored.
 - Reject on exit, reject after `close()`, multi-frame and multi-message chunks,
-  integer ext handles, no unhandled rejections.
+  no unhandled rejections.
+- Handles: ext types 0/1/2 (Buffer/Window/Tabpage) decode to plain integers, so
+  one window compares `===` to itself and keys a Map; the payload is `decode`d
+  (a fixed-width read throws), a decode failure is fatal to the channel rather
+  than a hang, and an unregistered ext type stays `ExtData`.
 - Lifecycle: `--embed` without a UI queues input forever (the reason the app
   attaches one), `:enew` only when there is no file, `setCursor`, `resize`,
   `execLua`, `command`, `stop()`.

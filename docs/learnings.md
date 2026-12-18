@@ -42,6 +42,25 @@ before touching the engine, the renderer or the test harness.
     "same as the previous cell **in this call**", `repeat` repeats the cell, the
     right half of a double-width glyph is `''`, and a short array leaves the rest
     of the row untouched.
+10b. API handles come back as msgpack **ext** types whose payload is itself a
+    msgpack integer (`c7 03 01 cd 03 e8` for window 1000; type 0/1/2 =
+    Buffer/Window/Tabpage in `nvim_get_api_info`). A client without an
+    `ExtensionCodec` gets `ExtData`, so two calls for one window are not `===`,
+    `Number(win)` is `NaN`, and a `win -> grid` Map misses -- that is what would
+    break gryce's `gridIdForWindow`. Decoding the payload must be `decode(data)`,
+    not a `DataView` 32-bit read: nvim uses two- and three-byte integer
+    encodings, so the read itself throws. What a throw costs was measured, not
+    guessed (the tempting guess -- a hung request -- is wrong): it propagates out
+    of `decodeMultiStream`, `_readLoop`'s catch rejects **every** pending request
+    and closes the channel, so the symptom is "everything stopped", loud and
+    total, not one call that never answers.
+    (Sending is the easy half: nvim accepts the integer handle directly, and the
+    app never sends ext data.) The codec's `encode` declines (returns `null`)
+    merely for symmetry; msgpack's encoder offers *arrays and maps* to every
+    registered encoder first, so a throwing one would reject any request with a
+    table in it -- but it offers *numbers* nowhere near the codec, so a literal
+    `0` in a request is no hazard, and an unregistered ext type stays `ExtData`
+    rather than silently becoming an integer.
 
 ## Latency: measure, attribute, then fix
 

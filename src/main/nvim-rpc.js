@@ -6,11 +6,42 @@
 //   [0, msgid, method, params]        request
 //   [1, msgid, error, result]         response
 //   [2, method, params]               notification
-// Ext types (Buffer/Window/Tabpage handles) are plain integers on the wire and
-// are accepted as integers in requests, so the whole "API generation" layer that
-// bigger clients do is unnecessary for our use.
+//
+// Handles (Buffer/Window/Tabpage) come back as msgpack extension types, not
+// integers: `nvim_get_current_win` decodes to ExtData{type:1,...} by default, so
+// two calls for the same window are not `===` and `Number(win)` is NaN. Anything
+// that keys handles in a Map (win -> grid, buffer state) needs them as plain
+// integers, which the codec below restores. Only the three ext types Neovim
+// uses are registered; any other type stays an ExtData rather than quietly
+// becoming an integer.
 
-const { encode, decodeMultiStream } = require('@msgpack/msgpack');
+const { encode, decode, decodeMultiStream, ExtensionCodec } = require('@msgpack/msgpack');
+
+// type 0/1/2 = Buffer/Window/Tabpage (Neovim's api_ext_types, confirmed against
+// nvim_get_api_info).
+//
+// This codec is decoder-only in practice: requests carry the handle *integers*
+// that the decoder produced, and request()/notify() call encode() with the
+// default codec, so nothing here is on the send path. `encode` declines (returns
+// null) instead of throwing only so the codec stays usable from an encoder --
+// msgpack's encoder offers *arrays and maps* to every registered encoder before
+// it handles them, so a throwing one would reject any request carrying a table.
+// (Numbers are handled before the codec and never reach it, so the literal 0 in
+// e.g. `nvim_buf_get_lines` cannot trip it.)
+const extCodec = new ExtensionCodec();
+for (const type of [0, 1, 2]) {
+  extCodec.register({
+    type,
+    encode: () => null,
+    // The ext payload is itself a msgpack integer: nvim encodes window 1000 as
+    // the four bytes `c7 03 01 cd 03 e8`, where `cd 03 e8` is the integer. So
+    // decode the payload -- do not read it as a fixed 32-bit word. A DataView
+    // read throws on nvim's two- and three-byte integer encodings, and a throw
+    // from here is fatal to the whole channel, not just the frame: _readLoop's
+    // catch rejects every pending request and closes the connection.
+    decode: (data) => decode(data),
+  });
+}
 
 class NvimRpc {
   /** @param {import('node:child_process').ChildProcess} proc nvim --embed */
@@ -31,7 +62,7 @@ class NvimRpc {
 
   async _readLoop() {
     try {
-      for await (const message of decodeMultiStream(this.proc.stdout)) {
+      for await (const message of decodeMultiStream(this.proc.stdout, { extensionCodec: extCodec })) {
         this._dispatch(message);
       }
     } catch (err) {
