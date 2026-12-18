@@ -202,19 +202,53 @@ with a latency measurement in hand.
 
 ## 7. Phases
 
-1. **`nvim-lib`, RPC client only.** The merged client (spawn-or-inject, all three
-   message types, multi-handler notify, exit callbacks, `close()` with SIGKILL
-   fallback) plus the ext codec with the declining `encode` from 5a. Move
-   phedit's 41 rpc tests over as the lib's suite and fold in gryce's
-   `onRequest`/`onNotify` coverage. Acceptance: the lib's own suite green against
-   a real Neovim, and no behaviour change for either app.
-2. **Both apps switch to it.** phedit's `nvim-rpc.js` becomes a thin re-export or
-   is deleted; gryce's `createClient` likewise. Behaviour-preserving, verified by
-   each repo's existing tier (`npm test` in phedit; `npm run test:all` in gryce).
+1. **`nvim-lib`, RPC client only. DONE.** <https://github.com/saxeum/nvim-lib>,
+   tag `v0.1.0`. The merged client (spawn-or-inject, all three message types,
+   multi-handler notify, exit callbacks, `close()` with SIGKILL fallback) plus
+   the ext codec with the declining `encode` from 5a. phedit's 23 client tests
+   moved over 1:1 and a real-nvim suite (13 cases) was added; that suite found a
+   bug present in neither original client -- `close()` left the client accepting
+   requests until the child really exited, so a request issued after `close()`
+   hung on a dead pipe. State is now two flags (`closed`, `settled`).
+2. **Both apps switch to it. phedit DONE; gryce pending.** phedit's
+   `src/main/nvim-rpc.js` and `test/rpc/client.test.js` are deleted and
+   `nvim-backend.js` uses `createClient({ proc })`. `npm test` (23 engine specs,
+   18 rpc, 102 unit, lint, render, perf p50 1.9 ms) is green. gryce's
+   `createClient` still needs the same treatment.
 3. **The grid, per the section 6 decision.** If (B): move gryce's `grid.js`,
    add phedit's `set_title` / `hl_group_set` / highlight cases and its
    `{ text, hlId }` shape behind an adapter, make it dual-mode, and both consume
    it. The `grid_resize` rule from 5b lands with it.
+
+## 7a. git dependencies need `allow-git`
+
+Not in the plan, and worth knowing before assuming a git tag "just works".
+**npm 11+ refuses git dependencies by default**, so on the local npm (12.2.3)
+`"nvim-lib": "github:saxeum/nvim-lib#v0.1.0"` fails out of the box:
+
+```
+npm error code EALLOWGIT
+npm error Fetching packages of type "git" have been disabled
+```
+
+phedit carries a one-line `.npmrc`, `allow-git=all`, which fixes npm 11+ and is
+harmless on npm 10.
+
+CI is **not** affected, and the reason is worth recording because the lockfile is
+misleading. It records the dependency as
+`git+ssh://git@github.com/saxeum/nvim-lib.git#<sha>`, which reads as though a
+runner would need an SSH key. It does not. npm resolves a `github:` shorthand to
+an HTTPS tarball at `codeload.github.com` and **never invokes `git` at all** --
+proven by running `npm ci` with `git` replaced on `PATH` by a shim that always
+exits 1: the install succeeds (npm 10).
+
+| npm | without `.npmrc` | with `allow-git=all` |
+| --- | --- | --- |
+| 10 (CI, Node 22) | installs (HTTPS codeload, no git) | installs |
+| 12 (local) | `EALLOWGIT` | installs |
+
+So the `.npmrc` is for local development, not for CI. Verified from clean
+directories with an isolated `HOME` and npm cache, on both versions.
 
 ## 8. Open questions
 

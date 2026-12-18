@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { NvimRpc } = require('../src/main/nvim-rpc');
+const { createClient } = require('nvim-lib');
 const { resolveNvim } = require('../src/main/nvim-backend');
 
 const OUT_DIR = path.join(__dirname, '..', 'test', 'fixtures', 'ui');
@@ -77,7 +77,7 @@ async function capture(session) {
   const proc = spawn(resolveNvim(), ['--embed', '-n', '-u', 'NONE', '-i', 'NONE', file], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const rpc = new NvimRpc(proc);
+  const rpc = createClient({ proc });
   const events = [];
   rpc.on('redraw', (payload) => {
     for (const event of payload) events.push(event);

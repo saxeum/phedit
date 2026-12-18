@@ -4,12 +4,13 @@
 // notation phedit uses, used as the source of truth for text, cursor and mode.
 //
 // It deliberately does NOT use nvim-backend.js: the point is to compare the app
-// against an independent engine, not against its own wiring. Transport is the
-// app's own client (nvim-rpc.js), which has its own test suite.
+// against an independent engine, not against its own wiring. Transport is
+// nvim-lib, the client the app itself uses, so the comparison rides the same
+// framing; that client has its own suite in its repository.
 
 const { spawn } = require('node:child_process');
 
-const { NvimRpc } = require('../../src/main/nvim-rpc');
+const { createClient } = require('nvim-lib');
 const { resolveNvim } = require('../../src/main/nvim-backend');
 const { toNvimKeys } = require('../../src/renderer/keys');
 
@@ -29,7 +30,7 @@ async function start({ file, lines }) {
   const proc = spawn(resolveNvim(), ['--embed', '-n', '-u', 'NONE', '-i', 'NONE', file], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const rpc = new NvimRpc(proc);
+  const rpc = createClient({ proc });
 
   try {
     await rpc.request('nvim_get_api_info');

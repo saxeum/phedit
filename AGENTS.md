@@ -125,7 +125,8 @@ re-record it; when it changes on its own, that is information about Neovim.
 
 - No emojis anywhere (code, comments, docs, commits).
 - CommonJS, 2-space indent, semicolons, single quotes; no new dependencies
-  without a reason (Electron main only needs `@msgpack/msgpack` for RPC).
+  without a reason (the RPC client and its msgpack dependency live in nvim-lib;
+  phedit pulls it by git tag).
 - No permanent `console.log` noise: log behind `DEBUG=1`.
 - Comments explain *why* (protocol quirks, measured trade-offs), not *what*.
 - Keep commits focused, with a body that records surprising findings.

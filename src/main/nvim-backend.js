@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { NvimRpc } = require('./nvim-rpc');
+const { createClient } = require('nvim-lib');
 const { THEME_LUA } = require('./theme');
 
 // Installed once with nvim_exec_lua. Pushes line deltas and cursor/mode state
@@ -213,10 +213,12 @@ async function startNvim({
   proc.on('error', (err) => onError && onError(err.message));
   proc.on('exit', (code, signal) => onExit && onExit({ code, signal }));
 
-  const rpc = new NvimRpc(proc);
-  rpc.on('phedit:lines', (params) => onLines(params && params[0]));
-  rpc.on('phedit:state', (params) => onState(params && params[0]));
-  rpc.on('phedit:reload', () => onReload && onReload());
+  // The client does not own the child: phedit spawns it above (it needs the same
+  // process for the startup deadline and for liveChildren), so hand it over.
+  const rpc = createClient({ proc });
+  rpc.onNotify('phedit:lines', (params) => onLines(params && params[0]));
+  rpc.onNotify('phedit:state', (params) => onState(params && params[0]));
+  rpc.onNotify('phedit:reload', () => onReload && onReload());
 
   // One patch per `flush`. Wire format (see :h ui-events): the notification
   // carries one array of events, and each event is `[name, args, args, ...]` -
@@ -224,7 +226,7 @@ async function startNvim({
   // tuples (`grid_line` does this). The events go to the page raw and are
   // translated there by src/ui-events.js, so the backend stays a transport.
   let gridBatch = [];
-  rpc.on('redraw', (events) => {
+  rpc.onNotify('redraw', (events) => {
     if (!Array.isArray(events)) return;
     gridBatch.push(...events);
     let flushAt = gridBatch.findIndex((event) => event[0] === 'flush');

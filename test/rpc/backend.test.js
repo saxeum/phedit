@@ -14,7 +14,7 @@ const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
 
 const { startNvim, resolveNvim } = require('../../src/main/nvim-backend');
-const { NvimRpc } = require('../../src/main/nvim-rpc');
+const { createClient } = require('nvim-lib');
 
 const BIN = resolveNvim();
 const HAS_NVIM = (() => {
@@ -161,7 +161,7 @@ test('input is processed once a UI is attached', { skip }, async (t) => {
 
 test('without a UI, input is queued rather than run', { skip }, async () => {
   const proc = spawn(BIN, ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'], { stdio: ['pipe', 'pipe', 'pipe'] });
-  const rpc = new NvimRpc(proc);
+  const rpc = createClient({ proc });
   const cleanup = () => { try { rpc.close(); } catch { /* gone */ } };
   try {
     await rpc.request('nvim_get_api_info');
@@ -187,7 +187,7 @@ test('without a UI, input is queued rather than run', { skip }, async () => {
 
 test('with a UI attached first, the same input runs', { skip }, async () => {
   const proc = spawn(BIN, ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'], { stdio: ['pipe', 'pipe', 'pipe'] });
-  const rpc = new NvimRpc(proc);
+  const rpc = createClient({ proc });
   try {
     await rpc.request('nvim_get_api_info');
     await rpc.request('nvim_ui_attach', [80, 24, { ext_linegrid: true, rgb: true }]);
@@ -258,7 +258,7 @@ test('real nvim handles decode to integers that key a Map', { skip }, async () =
   // A Map keyed by a window handle is the concrete thing this buys (grid per
   // window, docs/learnings.md 10b).
   const proc = spawn(BIN, ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'], { stdio: ['pipe', 'pipe', 'pipe'] });
-  const rpc = new NvimRpc(proc);
+  const rpc = createClient({ proc });
   try {
     const [chan, meta] = await rpc.request('nvim_get_api_info');
     assert.equal(typeof chan, 'number');
