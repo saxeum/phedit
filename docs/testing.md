@@ -243,10 +243,9 @@ impossible to test without a GPU. It is now split, with the pure parts
 | `src/renderer/renderer.js` | boot: fonts, engine attach, animation loop, test surface |
 
 The renderer loads them as **classic scripts, in dependency order** (see
-`src/renderer/index.html`), because there is no build step and ES modules do not load over
-`file://`. Each module is an IIFE that exports to `window.Phedit`, and falls
-back to `module.exports` when `typeof module === 'object'` — which is how Node
-tests import it:
+`src/renderer/index.html`). Each module is an IIFE that exports to
+`window.Phedit`, and falls back to `module.exports` when
+`typeof module === 'object'` — which is how Node tests import it:
 
 ```js
 const { computeLayout } = require('../../src/renderer/layout');   // Node

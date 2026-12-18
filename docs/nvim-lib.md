@@ -102,6 +102,35 @@ So the module-format split between the apps, which looked like a blocker, is not
 one. CJS keeps phedit's renderer on classic scripts and gryce's ESM main
 importing via Node's interop.
 
+### Why not just make everything ESM
+
+Because "everything" is not available. Measured against Electron 39 in this repo
+(the same version the app ships), not read off the docs:
+
+| Capability | Result |
+| --- | --- |
+| ESM main process (`"type": "module"` + `.mjs`) | works |
+| `<script type="module">` over `file://`, relative imports | works |
+| ... the same, with the app's real CSP (`script-src 'self'`) | works |
+| ESM preload with `sandbox: true` | **fails**: `Cannot use import statement outside a module` |
+| ESM preload with `sandbox: false` | works |
+
+The blocker is the preload, and the only workaround is turning off `sandbox:
+true` -- the boundary AGENTS rule 5 keeps -- to gain module syntax. Not a trade
+worth making. gryce is the test of "ESM like everything else" and it lands in the
+same place: `"type": "module"` and a `<script type="module">` renderer, but a
+**`src/preload/preload.cjs`** that is sandboxed and CommonJS. A migration here
+would reproduce that shape, so it would not reach "ESM everywhere" either.
+
+One correction that came out of measuring this: nine renderer modules claimed
+"ES modules do not work over `file://`". They do; that clause has been removed.
+Classic scripts are a defensible choice (no build step, `window.Phedit` shared
+with the Node tests) but not the one that comment gave.
+
+If phedit does move, it moves with this library, not before it: the lib is CJS
+precisely so both apps can consume it, and converting phedit to ESM first would
+make it the odd consumer of its own dependency.
+
 ## 5. Two correctness findings the merge must carry
 
 Both were measured against a real Neovim (0.11.3, `--embed`), because both differ
