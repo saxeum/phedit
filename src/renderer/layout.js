@@ -1,9 +1,9 @@
 'use strict';
 
 // Dual-mode module: `require()` in Node (unit tests), `window.Phedit.layout` in
-// the renderer. The renderer is loaded as classic scripts (no build step, and
-// ES modules do not work over file://), so each module is an IIFE that exports
-// to a namespace. Load order lives in index.html. See docs/testing.md.
+// the renderer. The renderer is loaded as classic scripts (no build step), so
+// each module is an IIFE that exports to a namespace. Load order lives in
+// index.html. See docs/testing.md.
 //
 // Layout maths: soft wrap, caret <-> visual line mapping, scrolling. No DOM, no
 // GPU and no renderer state, so every function here is unit testable. The

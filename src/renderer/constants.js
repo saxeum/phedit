@@ -1,9 +1,9 @@
 'use strict';
 
 // Dual-mode module: `require()` in Node (unit tests), `window.Phedit.<name>` in
-// the renderer. The renderer is loaded as classic scripts (no build step, and
-// ES modules do not work over file://), so each module is an IIFE that exports
-// to a namespace. Load order lives in index.html. See docs/testing.md.
+// the renderer. The renderer is loaded as classic scripts (no build step), so
+// each module is an IIFE that exports to a namespace. Load order lives in
+// index.html. See docs/testing.md.
 
 (function () {
   const IS_NODE = typeof module === 'object' && module.exports;
