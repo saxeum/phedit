@@ -1,0 +1,197 @@
+# Plan: a shared Neovim RPC/grid library for phedit and gryce
+
+phedit and gryce are two Electron apps that embed the same Neovim over the same
+msgpack-rpc protocol, decode the same `ext_linegrid` redraw stream, and draw it
+with WebGL. The protocol layer and the cell model are written twice. This
+document records the measurement of that duplication, the packaging decision,
+and the one architectural fork that has to be settled before any grid code moves.
+
+Status: proposed. Phase 1 (the RPC client) is ready to start. Phase 3 (the grid)
+is blocked on a decision in "The fork" below.
+
+The layout reorganise in phedit (`src/{main,preload,renderer}/`, commit a688e14)
+was done so this could happen without a second reorganise; it is merged. This is
+the plan that uses it.
+
+## 1. What is actually duplicated
+
+Measured, not assumed: neither repo shares a single byte-identical file. Only
+four basenames collide (`atlas.js`, `grid.js`, `grid.test.js`, `main.js`) and
+every one is a different module. The genuine overlap is the **protocol layer plus
+the cell model** -- a few hundred lines -- not the renderer.
+
+| Concern | phedit | gryce |
+| --- | --- | --- |
+| RPC client | `src/main/nvim-rpc.js` (127 L, CJS) | `src/main/nvim.js` (174 L, ESM) |
+| ext codec | types 0/1/2, declining `encode` | types 0/1/2, non-declining `encode` |
+| grid decode | `src/renderer/grid.js` (117 L) + `ui-events.js` (141 L) | `src/main/grid.js` (459 L) + `gridsession.js` (131 L) |
+| grid tests | `test/unit/grid.test.js` (115 L) | `test/grid.test.js` (262 L) |
+| rpc tests | `test/rpc/client.test.js` + `backend.test.js` (749 L, 41 tests) | `test/nvim.test.js`, `test/gridsession.test.js` |
+| renderer | `text-renderer.js` (1071 L), flat grid | `gryce.js` (1781 L), sphere |
+
+The renderer is **not** duplicated and is not a candidate. phedit's pixel
+invariants (AGENTS rules 2-3) and gryce's spherical mapping pull in different
+directions; sharing it would be a different, much larger project.
+
+## 2. The two RPC clients
+
+Same protocol, same concerns (framing, msgid correlation, notification demux,
+process lifetime, the ext codec), different APIs. gryce's is a feature superset:
+
+| | phedit `NvimRpc` | gryce `createClient` |
+| --- | --- | --- |
+| framing | `decodeMultiStream(proc.stdout)` | hand-rolled tail buffer + `Decoder.decodeMulti` |
+| handles nvim -> us (type 0) | no | yes |
+| notification handlers | one, overwrites | many |
+| exit callbacks | no | yes |
+| request API | `request(method, params[])` | `request(method, ...params)` |
+| spawns the process | no (takes a proc) | yes |
+| spawn args | `--embed --clean -n` | `--embed --headless -u NONE` |
+| `close()` | kill | stdin end, SIGTERM, 8 s SIGKILL fallback |
+
+Each has something the other wants: phedit's stream framing is cleaner, gryce's
+lifecycle and request handling are fuller. The merged client is the union, about
+200 lines, with `spawn` made optional so phedit can inject a fake child (its rpc
+tests depend on that).
+
+The API choice matters: phedit calls `request(method, [a, b, c])`, gryce calls
+`request(method, a, b, c)`. Pick one and port the other's call sites -- both are
+small and both have tests.
+
+## 3. The two grid decoders
+
+Not the same module at different stages; two designs. gryce's is a superset of
+phedit's.
+
+| | phedit `grid.js` | gryce `grid.js` |
+| --- | --- | --- |
+| grids | one | a set (`ext_multigrid`) |
+| rows | dense arrays, fixed width | sparse `Map`s |
+| cells | `{ text, hlId }` | `{ ch, hl, ...resolved attrs }` |
+| scroll | moves rows | moves a rectangle |
+| message grid | not modelled | yes (`msg_set_pos`, `msg_clear`) |
+| window -> grid | n/a | `gridIdForWindow` |
+| on resize | clears | preserves (trusts `grid_clear`) |
+
+Both are pure: no DOM, no GL, no Electron (verified by grep). Either can run in
+either process, which is what makes sharing possible at all -- and what forces
+the fork in section 5.
+
+## 4. Packaging
+
+**A new repository, `saxeum/nvim-lib`.** Not a monorepo: phedit and gryce are
+separate repos and moving one into the other's tree is a larger change than a
+dependency. Both are `private` / `UNLICENSED`, so npm is out; consume it as a git
+dependency pinned to a tag:
+
+```
+"nvim-lib": "github:saxeum/nvim-lib#v0.1.0"
+```
+
+**CommonJS, no build step, no bundler.** The apps' module systems differ --
+phedit is `"type": "commonjs"`, gryce is `"type": "module"` -- and this was
+tested rather than assumed. A CJS lib is consumable by both with no tooling:
+
+```
+ESM app:  import lib from "nvim-lib"                      -> works
+ESM app:  createRequire(import.meta.url)("nvim-lib")      -> works
+CJS app:  require("nvim-lib")                             -> works
+```
+
+So the module-format split between the apps, which looked like a blocker, is not
+one. CJS keeps phedit's renderer on classic scripts and gryce's ESM main
+importing via Node's interop.
+
+## 5. Two correctness findings the merge must carry
+
+Both were measured against a real Neovim (0.11.3, `--embed`), because both differ
+from what one of the two repos currently does.
+
+### 5a. The ext codec's `encode` must decline
+
+gryce's codec is `encode: (v) => mpm.encode(v)`. That is harmless today because
+gryce sends with the default codec, but the messagepack encoder offers **arrays
+and maps** to every registered encoder before handling them, so passing this codec
+to `encode()` wraps the whole request as an ext type:
+
+```
+request [0, 1, "nvim_get_current_buf", []]
+  default codec    940001b4 6e76696d5f... 90        (array, correct)
+  gryce's codec    c71900940001b4 6e...    90        -> {type:0, data:Buffer}
+  declining encode 940001b4 6e76696d5f... 90        (array, correct)
+```
+
+A shared lib will pass its codec to `encode()`, so take phedit's declining
+`encode: () => null`. (Numbers never reach the encoder's ext path, so a literal
+`0` in a request is not the hazard; tables are.) The `decode` halves agree and are
+correct: `decode(data)`, not a fixed-width read -- see `docs/learnings.md` 10b.
+
+### 5b. `grid_resize` does not clear (gryce is right)
+
+phedit's `grid.clear()`-on-resize is safe only because single-grid mode always
+follows a resize with `grid_clear`. In multigrid the window grid is resized with
+**no** clear:
+
+```
+single grid:  grid_resize [1,60,10] -> grid_clear [1] -> grid_line ...
+multigrid:    grid_resize [1,60,10] -> grid_clear [1] -> grid_resize [2,60,8] -> grid_line ...
+```
+
+`grid_resize` changes dimensions and preserves cells; `grid_clear` is a separate
+event Neovim sends when it means it. The shared decoder must take gryce's rule
+(trust the events). phedit's 23 engine specs already cover the behaviour change,
+which is a one-line deletion.
+
+## 6. The fork: which process decodes the grid
+
+The two apps decode the redraw stream in **opposite processes**:
+
+* **phedit**: the main process forwards raw `redraw` patches over IPC
+  (`nvim:grid`); the **renderer** decodes them (`ui-events.js` -> `grid.js`),
+  because the renderer is classic scripts under `window.Phedit`.
+* **gryce**: the **main process** decodes (`grid.js` + `gridsession.js`) and
+  sends resolved cells (`ch`, `fg`, `bg`, ...) to the renderer over IPC.
+
+A single shared grid module can only be *used* by both if they agree on where it
+runs. Three options:
+
+* **(A) Both decode in main.** Unifies architecture and lib. But phedit then
+  serialises resolved cells (with attributes) instead of raw patches per `flush`
+  -- more bytes per frame, on the app whose keystroke latency is a gated product
+  metric (AGENTS rule 6, p50 1.8 ms buffer echo). Not to be moved without
+  measuring first.
+* **(B) The lib ships dual-mode.** phedit uses it from the renderer, gryce from
+  main. No architecture change; costs a little elegance. phedit's renderer
+  modules already do exactly this (`window.Phedit` + `module.exports`), so it is
+  a known pattern here.
+* **(C) Share only the RPC client.** Leave each grid where it is. Smallest
+  change; the grid stays duplicated by design.
+
+Recommendation: **(B) for the client now** (it is process-agnostic either way) and
+**(B) or (C) for the grid, to be decided before phase 3**. (A) is only worth it
+with a latency measurement in hand.
+
+## 7. Phases
+
+1. **`nvim-lib`, RPC client only.** The merged client (spawn-or-inject, all three
+   message types, multi-handler notify, exit callbacks, `close()` with SIGKILL
+   fallback) plus the ext codec with the declining `encode` from 5a. Move
+   phedit's 41 rpc tests over as the lib's suite and fold in gryce's
+   `onRequest`/`onNotify` coverage. Acceptance: the lib's own suite green against
+   a real Neovim, and no behaviour change for either app.
+2. **Both apps switch to it.** phedit's `nvim-rpc.js` becomes a thin re-export or
+   is deleted; gryce's `createClient` likewise. Behaviour-preserving, verified by
+   each repo's existing tier (`npm test` in phedit; `npm run test:all` in gryce).
+3. **The grid, per the section 6 decision.** If (B): move gryce's `grid.js`,
+   add phedit's `set_title` / `hl_group_set` / highlight cases and its
+   `{ text, hlId }` shape behind an adapter, make it dual-mode, and both consume
+   it. The `grid_resize` rule from 5b lands with it.
+
+## 8. Open questions
+
+1. **Which grid option -- (A), (B) or (C)?** This is the only thing blocking
+   phase 3, and the wrong choice is expensive to undo.
+2. **The repo name.** `nvim-lib` is descriptive of what it now is (RPC + grid);
+   the earlier phrase "webgl-nvim library" named the renderer, which this is not.
+3. **Versioning.** A tag per release, or track a branch? A tag keeps each app's
+   upgrade a deliberate act.

@@ -219,6 +219,13 @@ Startup measurement ([customization.md](customization.md) item 2) follows: time 
 config's startup separately from keystroke latency, so a plugin-heavy config does
 not look like phedit being slow.
 
+A separate track now runs alongside these: extracting the Neovim RPC client and
+grid decoder into a library shared with gryce. phedit needs nothing done first --
+the `src/{main,preload,renderer}/` reorg (a688e14) was its prerequisite -- and
+phase 1 (the RPC client) does not touch the renderer or the latency path. The
+plan, the measured duplication, and the one fork that blocks the grid half are in
+[nvim-lib.md](nvim-lib.md).
+
 Known debt after that, in order: the `hl`/`hlId` naming mismatch between the
 model and the snapshot (and `hl.name(0)` reporting "NormalNC"), the attributed-cell
 pixel comparison that was a pending and is now exact (drop the stale note when the
