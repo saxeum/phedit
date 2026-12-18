@@ -1,6 +1,7 @@
 name: test
 
-# Five jobs, cheapest first (docs/testing.md):
+# Six jobs, cheapest first (docs/testing.md), plus the doc-only gate described
+# below:
 #   lint    pure JS, no Electron, no nvim
 #   rpc     real nvim over msgpack-rpc, no Electron
 #   engine  the real app, frame snapshots (needs a display: xvfb on Linux)
@@ -12,6 +13,19 @@ name: test
 # a per-push duplicate: protocol drift is worth knowing about weekly, not on
 # every commit, and a non-blocking job on every push only teaches people to
 # ignore red.
+#
+# A pull request that changes only prose (`*.md`) does not spend engine or GPU
+# time: `rpc`, `engine` and `render` are gated on the `changes` job. Two things
+# are deliberately NOT gated:
+#
+#   * `lint`, because it is the only tier that reads the docs -- it is what
+#     enforces the emoji and whitespace rules on them, so a doc PR must still
+#     lint.
+#   * `test`, because branch protection names it as the required check and
+#     `enforce_admins` is on. Skipping the whole *workflow* (a `paths:` or
+#     `paths-ignore:` filter) would leave the PR with a required check that never
+#     reports, which GitHub treats as unmergeable. Skipping jobs while the
+#     aggregate still runs is the shape that keeps doc PRs mergeable.
 
 on:
   push:
@@ -34,6 +48,49 @@ env:
   NVIM_PINNED: v0.11.3
 
 jobs:
+  changes:
+    # Writes `code=true|false` for what this event changed; `false` means prose
+    # only. Anything it cannot determine is `true` -- the filter must fail
+    # OPEN, because failing closed would skip the tiers on a PR that needs them.
+    #
+    # fetch-depth: 0 because the detection is a `base...HEAD` diff, and a shallow
+    # clone has no `origin/<base>` to diff against: with the default depth the
+    # diff fails and reads as "changed nothing". (Found by running the filter
+    # against a real shallow clone, not by reasoning about it.)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          code=true
+          if [ "$EVENT" = "pull_request" ] && [ -n "$BASE" ]; then
+            # Fetch the base branch under a name the three-dot diff can reach.
+            if git fetch --no-tags origin "refs/heads/$BASE:refs/remotes/origin/$BASE" \
+               && changed=$(git diff --name-only "origin/$BASE...HEAD"); then
+              code=false
+              while IFS= read -r f; do
+                [ -z "$f" ] && continue
+                case "$f" in
+                  *.md) ;;
+                  *) code=true ;;
+                esac
+              done <<< "$changed"
+            else
+              echo "could not diff against $BASE; treating this as a code change"
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "docs-only=$([ "$code" = false ] && echo yes || echo no)"
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -47,6 +104,8 @@ jobs:
       - run: npm run test:unit
 
   rpc:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     # The protocol tier: msgpack framing and the engine lifecycle, without
     # Electron. One OS is enough (the framing is pure JS and the lifecycle does
     # not differ by platform); the app itself runs on both OSes in `engine`.
@@ -73,7 +132,9 @@ jobs:
     # The gate: the real app driving the pinned Neovim, on both OSes. macOS is
     # where the product is used; Linux is where portable-only mistakes show up
     # (the SUID sandbox, a machine without a GPU).
-    needs: [lint]
+    needs: [lint, changes]
+    # Already needed `lint`; `changes` is added to that list, not a replacement.
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -118,6 +179,8 @@ jobs:
         run: npm run test:engine
 
   render:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     # Tier 2: the framebuffer compared with the app's own rasterisation, glyph ink
     # against the font outlines, palette-only pixels, and the PNG goldens (which
     # are a recording of one geometry: at device pixel ratio 2, pinned here).
@@ -150,8 +213,23 @@ jobs:
   test:
     # The single required status check. Branch protection names this context, so
     # it must exist as one job rather than a matrix cell.
-    needs: [lint, rpc, engine, render]
+    #
+    # `always()` plus an explicit result check, because `needs:` alone SKIPS this
+    # job whenever a dependency was skipped -- and a required check that never
+    # reports blocks the merge, which is the whole failure this gate exists to
+    # avoid. With `always()`, a docs-only PR skips rpc/engine/render and still
+    # reaches here, so the required context is reported either way.
+    if: always()
+    needs: [lint, changes, rpc, engine, render]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "all gating tiers green"
+      - name: Every gating tier passed (skipped is fine for a docs-only PR)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          echo "$NEEDS"
+          bad=$(node -e 'const n = JSON.parse(process.env.NEEDS); console.log(Object.entries(n).filter(([, v]) => v.result !== "success" && v.result !== "skipped").map(([k, v]) => k + "=" + v.result).join(" "))')
+          if [ -n "$bad" ]; then echo "::error::not green: $bad"; exit 1; fi
+          echo "all gating tiers green"

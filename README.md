@@ -170,10 +170,13 @@ tier reads the framebuffer back with `gl.readPixels` and compares it with the
 app's own rasterisation; the oracle tier replays key sequences in a plain
 `nvim --embed`.
 
-CI is five jobs - lint, rpc, engine on Ubuntu and macOS, render - all against the
-Neovim the fixtures were recorded with (0.11.3), plus a `test` job that exists so
-branch protection has one status check to name. Newer Neovim is tracked by a
-weekly `upstream` workflow instead of extra jobs on every push.
+CI is six jobs - changes, lint, rpc, engine on Ubuntu and macOS, render - all
+against the Neovim the fixtures were recorded with (0.11.3), plus a `test` job
+that exists so branch protection has one status check to name. A pull request
+that changes only markdown skips the three expensive tiers (prose cannot move a
+pixel or the protocol), but `lint` still runs because it is what checks the docs.
+Newer Neovim is tracked by a weekly `upstream` workflow instead of extra jobs on
+every push.
 
 Tiers, conventions and how to add a spec are in [docs/testing.md](docs/testing.md).
 
