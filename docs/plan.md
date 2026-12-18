@@ -231,7 +231,8 @@ model and the snapshot (and `hl.name(0)` reporting "NormalNC"), the attributed-c
 pixel comparison that was a pending and is now exact (drop the stale note when the
 plan is next revised), and the parity harness's remaining drivers.
 
-CI now runs on GitHub (five jobs plus a weekly upstream-drift workflow) and the
+CI now runs on GitHub (six jobs, and a prose-only PR skips three of them, plus a
+weekly upstream-drift workflow) and the
 first real runs paid for themselves: `node --test <dir>` is a module path on
 Node 22, Electron's packaged `chrome-sandbox` is not root-owned, `macos-14` never
 acquired a runner, a GPU-less runner needs the SwiftShader fallback, and one CI

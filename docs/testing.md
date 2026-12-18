@@ -139,14 +139,30 @@ changes on purpose.
 
 ## CI
 
-`.github/workflows/test.yml` runs five jobs, cheap to expensive: `lint` (lint and
-the pure-JS unit tests), `rpc` (msgpack framing and the engine lifecycle against
-a real Neovim, no Electron, one OS because the framing is pure JS), `engine`
-(the real app on Ubuntu and macOS against the Neovim the fixtures were recorded
-with), `render` (framebuffer vs the app's own rasterisation, glyph ink against
-the font outlines, the PNG goldens at a pinned dpr), and `test`, which needs them
-all and exists only because branch protection names a status check and a matrix
-cell is not a stable name.
+`.github/workflows/test.yml` runs six jobs, cheap to expensive: `changes`
+(detects a prose-only diff), `lint` (lint and the pure-JS unit tests), `rpc`
+(msgpack framing and the engine lifecycle against a real Neovim, no Electron, one
+OS because the framing is pure JS), `engine` (the real app on Ubuntu and macOS
+against the Neovim the fixtures were recorded with), `render` (framebuffer vs the
+app's own rasterisation, glyph ink against the font outlines, the PNG goldens at
+a pinned dpr), and `test`, which needs them all and exists only because branch
+protection names a status check and a matrix cell is not a stable name.
+
+A pull request that changes only `*.md` skips `rpc`, `engine` and `render`: prose
+cannot move a pixel or the protocol. Two jobs are not gated. `lint` still runs
+because it is the only tier that reads the docs (emoji, tabs, trailing
+whitespace). `test` still runs because branch protection names it as the required
+check and `enforce_admins` is on, so a `paths:` filter that skipped the whole
+workflow would leave the required check unreported and the PR unmergeable -- the
+jobs are skipped while the aggregate reports. `test` uses `if: always()` with an
+explicit result check for the same reason: a job whose `needs` were skipped is
+itself skipped, and a skipped required check never reports.
+
+The `changes` job uses `fetch-depth: 0`: the detection is a `base...HEAD` diff and
+a shallow clone has no merge base, so with the default depth the diff fails and
+the filter reads it as "changed nothing". It also fails *open* -- anything it
+cannot determine counts as a code change, so an unexpected error runs the tiers
+rather than skipping them.
 
 Neovim is pinned (`NVIM_PINNED`) for the same reason the goldens are: fixtures
 recorded with 0.11.3 describe the engine we test, not "whatever latest is" -
