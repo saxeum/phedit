@@ -30,10 +30,13 @@ module.exports = ({
   // local Editor and seed it directly.
   const seedEditor = (lines, row = 0, col = 0) => js(`(() => {
     const r = window.__textRenderer;
-    if (!(r.source instanceof window.Phedit.editor.Editor)) {
-      r.source = new window.Phedit.editor.Editor();
-      r.setGridMode(false);
-    }
+    // Always start from a fresh line-mode source: the app attaches the engine
+    // at boot, and a late grid patch must not leave this spec in grid mode.
+    r.source = new window.Phedit.editor.Editor();
+    r.setGridMode(false);
+    // The caret is a solid quad; draw it regardless of window focus so the
+    // quad assertions do not depend on the test runner having focus.
+    r.focused = true;
     r.source.lines = ${JSON.stringify(lines)};
     r.source.row = ${Number(row)};
     r.source.col = ${Number(col)};
