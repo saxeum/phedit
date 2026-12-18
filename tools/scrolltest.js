@@ -12,7 +12,7 @@ app.whenReady().then(async () => {
     webPreferences: { contextIsolation: true, sandbox: true },
   });
   win.webContents.on('console-message', (e) => console.log('[page]', e.message));
-  await win.loadFile(path.join(__dirname, '..', 'index.html'));
+  await win.loadFile(path.join(__dirname, '..', 'src', 'renderer', 'index.html'));
   await new Promise((r) => setTimeout(r, 800));
 
   const js = (code) => win.webContents.executeJavaScript(code);

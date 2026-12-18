@@ -61,7 +61,7 @@ If a visual change cannot be shown correct in a zoomed screenshot
 
 ## 4. Both engines keep working
 
-`renderer.js` has two interchangeable text sources with the same contract:
+`src/renderer/renderer.js` has two interchangeable text sources with the same contract:
 the built-in `Editor` and `NvimSource` (`lines`, `row`, `col`, `scroll`, plus
 optional `handleKey`, `insertText`, `setCursorAt`, `noteGrid`, `cursorStyle`,
 `statusLabel`). Changes to layout, caret or scrolling must be exercised against
@@ -69,14 +69,16 @@ both (`npm run test:editor` and `npm test`).
 
 ## 5. Architecture constraints
 
-- The renderer is split into `src/` modules, loaded as classic scripts in
-  dependency order (`index.html`) and exported to `window.Phedit`; Node tests
-  `require()` the same files. Pure logic (keys, editor, layout, nvim source)
-  must stay free of DOM and GL access at load time so `npm run test:unit` can
-  use it. Details in `docs/testing.md`.
+- The renderer is split into `src/renderer/` modules, loaded as classic scripts
+  in dependency order (`src/renderer/index.html`) and exported to `window.Phedit`;
+  Node tests `require()` the same files. `src/main/` is the Electron main process
+  (plain CommonJS), `src/preload/` the sandboxed bridge. Pure logic (keys,
+  editor, layout, nvim source) must stay free of DOM and GL access at load time
+  so `npm run test:unit` can use it. Details in `docs/testing.md`.
 
 - Renderer is sandboxed with context isolation: no Node, no `ipcRenderer`
-  directly. New channels go through `preload.js` and are small and explicit.
+  directly. New channels go through `src/preload/preload.js` and are small and
+  explicit.
 - Neovim specifics (input processing, `on_lines` signature, byte vs cell
   columns, blocking requests) are documented in `docs/nvim-rpc.md`; update it
   when the protocol handling changes.

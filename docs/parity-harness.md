@@ -32,7 +32,7 @@ thought to measure, without demanding pixel equality.
 * `__phedit.pixels(x, y, w, h)` - reads the framebuffer, exact and without
   compositor ghosts. This is the phedit capture, already in the test harness.
 * `__phedit.instances()` - `cellW`, `lineH`, `dpr`, `marginX`, `marginY`.
-* `src/theme.js` `THEME_LUA` - the exact highlight set both sides must run.
+* `src/main/theme.js` `THEME_LUA` - the exact highlight set both sides must run.
 * `docs/native-parity.md` - the measured starting point:
 
         ------------------------------------------------ phedit   Ghostty
@@ -114,7 +114,7 @@ Every comparison runs under a pinned state, on both sides:
   `--font-size=22`; phedit: `ZOOM=1.625`, which makes `fontPx = round(16*2*1.625)
   = 52`);
 * phedit's window pinned to the exact pixel size of `cols * cellW` by
-  `rows * lineH` (needs a new `PHEDIT_WINDOW=<WxH>` knob in `main.js`; today the
+  `rows * lineH` (needs a new `PHEDIT_WINDOW=<WxH>` knob in `src/main/main.js`; today the
   size is hardcoded to 1100x760);
 * no compositor in the phedit path (`gl.readPixels`), and `window-decoration=none`
   plus zero padding on the Ghostty path, so the grid origin is the image origin.
@@ -234,16 +234,16 @@ obvious when it is done. Ordered by pixels-changed per unit of work.
 
 | # | Fix | Where | Today -> target | Gate |
 | --- | --- | --- | --- | --- |
-| 1 | **done**: line height from the font metrics, `GRID_LEADING` 1.0, `LINE_HEIGHT_EM` kept for the built-in editor | `src/constants.js`, `src/text-renderer.js:_syncSurface` | 75 px -> 52 px, 23 -> 35 rows | `parity_spec`: `lineH == round(ascent+descent)` |
-| 2 | **done**: margins in cells, default 0 (`GRID_MARGIN_X_CELLS`/`GRID_MARGIN_Y_CELLS`) | `src/constants.js`, `_computeGridLayout` | 50 cols -> 58, wrap parity | `parity_spec`: cols == `vim.o.columns` |
-| 3 | **done**: native title bar, and the window title mirrors Neovim's `set_title` (`title` is enabled in the wiring, and each `set_title` event updates `document.title`) | `main.js`, `nvim-backend.js`, `src/ui-events.js`, `renderer.js` | no title -> Neovim's own title string | `parity_spec`: `document.title`, `win.getTitle()`, and it names the buffer |
-| 4 | **done**: atlas tiles rasterised at `ss = 8` and box-downsampled in **2:1 steps**, quad blit still 1:1 | `src/atlas.js` | 133.6% of the outline -> 99.8% (single glyph), app aggregate 122% -> 90% | `render_spec` gates ink within 5% of the outline at the app's font size |
-| 5 | Not needed as a separate step: the supersampling converged. Recorded here because a single 3:1 or 4:1 downscale is *not* a box filter (measured: 3:1 aliases to 90% opaque ink, 4:1 to 79%, against 60-63% for native), which is why the chain exists | `src/atlas.js` | - | - |
-| 6 | Caret: it already follows `lineH` after (1); then make the block colour come from the `Cursor` attribute when Neovim sends one, so a themed cursor looks the same | `src/text-renderer.js` caret block | 26x75 -> 26x52, colour parity | P2: caret cell identical in size, colour relation identical |
+| 1 | **done**: line height from the font metrics, `GRID_LEADING` 1.0, `LINE_HEIGHT_EM` kept for the built-in editor | `src/renderer/constants.js`, `src/renderer/text-renderer.js:_syncSurface` | 75 px -> 52 px, 23 -> 35 rows | `parity_spec`: `lineH == round(ascent+descent)` |
+| 2 | **done**: margins in cells, default 0 (`GRID_MARGIN_X_CELLS`/`GRID_MARGIN_Y_CELLS`) | `src/renderer/constants.js`, `_computeGridLayout` | 50 cols -> 58, wrap parity | `parity_spec`: cols == `vim.o.columns` |
+| 3 | **done**: native title bar, and the window title mirrors Neovim's `set_title` (`title` is enabled in the wiring, and each `set_title` event updates `document.title`) | `src/main/main.js`, `src/main/nvim-backend.js`, `src/renderer/ui-events.js`, `src/renderer/renderer.js` | no title -> Neovim's own title string | `parity_spec`: `document.title`, `win.getTitle()`, and it names the buffer |
+| 4 | **done**: atlas tiles rasterised at `ss = 8` and box-downsampled in **2:1 steps**, quad blit still 1:1 | `src/renderer/atlas.js` | 133.6% of the outline -> 99.8% (single glyph), app aggregate 122% -> 90% | `render_spec` gates ink within 5% of the outline at the app's font size |
+| 5 | Not needed as a separate step: the supersampling converged. Recorded here because a single 3:1 or 4:1 downscale is *not* a box filter (measured: 3:1 aliases to 90% opaque ink, 4:1 to 79%, against 60-63% for native), which is why the chain exists | `src/renderer/atlas.js` | - | - |
+| 6 | Caret: it already follows `lineH` after (1); then make the block colour come from the `Cursor` attribute when Neovim sends one, so a themed cursor looks the same | `src/renderer/text-renderer.js` caret block | 26x75 -> 26x52, colour parity | P2: caret cell identical in size, colour relation identical |
 | 7 | Cell backgrounds: paint every cell rect including trailing spaces, the pad after the last column, and the last row when it is the cmdline | `_renderGrid` background pass | full-width `StatusLine`, `Visual`, `CursorLine` bands | P1: per-cell background equality on the fixture |
-| 8 | Underline family: underline/undercurl/strikethrough thickness and position from the cell metrics instead of a guessed fraction | `src/text-renderer.js` (`_pushBatchRect` uses) | 1 px line at the right offset | P2: the underline row's pixel profile |
-| 9 | Bold+italic: no BoldItalic TTF exists in `fonts/`; make the currently documented "bold wins" fallback explicit in the fixture and assert what both sides do | `_faceOf`, `fonts/` | documented approximation, now measured | P2: ink mass within tolerance of whichever face the reference picks |
-| 10 | Wide glyphs (CJK, emoji, Nerd icons): the grid says `doublewidth`; assert the ink lands in two cells and the atlas tile is not clipped | `src/grid.js` cell model, atlas | correct cell coverage | P1 cells, P2 ink |
+| 8 | Underline family: underline/undercurl/strikethrough thickness and position from the cell metrics instead of a guessed fraction | `src/renderer/text-renderer.js` (`_pushBatchRect` uses) | 1 px line at the right offset | P2: the underline row's pixel profile |
+| 9 | Bold+italic: no BoldItalic TTF exists in `src/renderer/fonts/`; make the currently documented "bold wins" fallback explicit in the fixture and assert what both sides do | `_faceOf`, `src/renderer/fonts/` | documented approximation, now measured | P2: ink mass within tolerance of whichever face the reference picks |
+| 10 | Wide glyphs (CJK, emoji, Nerd icons): the grid says `doublewidth`; assert the ink lands in two cells and the atlas tile is not clipped | `src/renderer/grid.js` cell model, atlas | correct cell coverage | P1 cells, P2 ink |
 
 After 1-3 the screens will have the same grid, the same wrapping and the same
 number of rows, which is most of "looks identical". 4-5 are the only items that

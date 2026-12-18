@@ -7,7 +7,7 @@ setTimeout(() => { console.error('watchdog'); app.exit(2); }, 40000);
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 800, height: 500, show: true });
-  await win.loadFile(path.join(__dirname, '..', 'index.html'));
+  await win.loadFile(path.join(__dirname, '..', 'src', 'renderer', 'index.html'));
   // The page boots asynchronously (webfont, atlas, engine), so wait for the
   // renderer to exist instead of guessing at a delay.
   for (let i = 0; i < 100; i++) {

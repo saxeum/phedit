@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createState, applyBatch, cursorStyle } = require('../../src/ui-events');
+const { createState, applyBatch, cursorStyle } = require('../../src/renderer/ui-events');
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures', 'ui');
 

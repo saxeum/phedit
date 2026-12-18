@@ -13,8 +13,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
 
-const { startNvim, resolveNvim } = require('../../nvim-backend');
-const { NvimRpc } = require('../../nvim-rpc');
+const { startNvim, resolveNvim } = require('../../src/main/nvim-backend');
+const { NvimRpc } = require('../../src/main/nvim-rpc');
 
 const BIN = resolveNvim();
 const HAS_NVIM = (() => {
@@ -248,6 +248,46 @@ test('on_state pushes mode, cursor, modified and name', { skip }, async (t) => {
   assert.equal(state.row, 1, 'row is 1-based on the wire');
   assert.equal(typeof state.col, 'number');
   assert.equal(state.name, handle.file);
+});
+
+// --- handles --------------------------------------------------------------
+
+test('real nvim handles decode to integers that key a Map', { skip }, async () => {
+  // The ext codec against the real thing: nvim_get_api_info names the ext types
+  // (Buffer/Window/Tabpage) and every handle it returns goes through the codec.
+  // A Map keyed by a window handle is the concrete thing this buys (grid per
+  // window, docs/learnings.md 10b).
+  const proc = spawn(BIN, ['--embed', '-n', '-u', 'NONE', '-i', 'NONE'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const rpc = new NvimRpc(proc);
+  try {
+    const [chan, meta] = await rpc.request('nvim_get_api_info');
+    assert.equal(typeof chan, 'number');
+    assert.deepEqual(
+      Object.keys(meta.types).sort(),
+      ['Buffer', 'Tabpage', 'Window']);
+    for (const [name, t] of Object.entries(meta.types)) {
+      assert.equal(typeof t.id, 'number', `${name} has an ext id`);
+      assert.match(t.prefix, /^nvim_/);
+    }
+
+    const win = await rpc.request('nvim_get_current_win');
+    const again = await rpc.request('nvim_get_current_win');
+    assert.equal(typeof win, 'number', 'not ExtData');
+    assert.equal(win, again);
+    const grids = new Map([[win, 'grid-1']]);
+    assert.equal(grids.get(again), 'grid-1');
+
+    const buf = await rpc.request('nvim_get_current_buf');
+    assert.equal(typeof buf, 'number', 'not ExtData');
+    assert.deepEqual(await rpc.request('nvim_list_wins'), [win]);
+    assert.deepEqual(await rpc.request('nvim_list_bufs'), [buf]);
+
+    // The decoded integer round-trips as a handle in a request.
+    await rpc.request('nvim_buf_set_lines', [buf, 0, -1, true, ['handle round trip']]);
+    assert.deepEqual(await rpc.request('nvim_buf_get_lines', [buf, 0, -1, true]), ['handle round trip']);
+  } finally {
+    try { rpc.close(); } catch { /* gone */ }
+  }
 });
 
 // --- operations -----------------------------------------------------------

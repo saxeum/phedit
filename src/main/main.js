@@ -3,7 +3,7 @@
 const { app, BrowserWindow, Menu, ipcMain, nativeTheme } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { resolveDocument } = require('./src/document');
+const { resolveDocument } = require('./document');
 
 // Predictable colour pipeline: everything stays in sRGB, no profile conversion.
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
@@ -242,7 +242,7 @@ function createWindow() {
     // with no margin, which is what parity with a terminal needs.
     titleBarStyle: 'default',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -280,7 +280,7 @@ function createWindow() {
   if (process.env.ZOOM) query.zoom = process.env.ZOOM;
   if (process.env.PHEDIT_BOLD) query.bold = '1';
   if (USE_NVIM) query.engine = 'nvim';
-  win.loadFile(path.join(__dirname, 'index.html'),
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'),
     Object.keys(query).length ? { query } : undefined);
 
   win.once('ready-to-show', () => win.show());

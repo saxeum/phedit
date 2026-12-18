@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const {
   computeLayout, clampScroll, visualPos, setVisual, scrollToCursor,
   columnOf, codePointAt, cellsOf,
-} = require('../../src/layout');
+} = require('../../src/renderer/layout');
 
 // 16 px font: marginX = 28, marginY = 35, cellW = 8, lineH = 23.
 const opts = (over = {}) => ({

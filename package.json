@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Minimal WebGL2 text renderer: Monofur Nerd Font Mono on Tokyo Night Storm",
-  "main": "main.js",
+  "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
     "nvim": "NVIM=1 electron .",

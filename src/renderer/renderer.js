@@ -9,10 +9,10 @@
   const IS_NODE = typeof module === 'object' && module.exports;
   const deps = IS_NODE
     ? {
-      constants: require('./src/constants'),
-      textRenderer: require('./src/text-renderer'),
-      nvimSource: require('./src/nvim-source'),
-      gridSource: require('./src/grid-source'),
+      constants: require('./constants'),
+      textRenderer: require('./text-renderer'),
+      nvimSource: require('./nvim-source'),
+      gridSource: require('./grid-source'),
     }
     : window.Phedit;
   const { FONT_FAMILY, BASE_FONT_PX, CARET_BLINK_MS, DEBUG } = deps.constants;

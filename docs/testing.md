@@ -51,20 +51,22 @@ Env vars:
 
 ## Protocol tier
 
-`test/rpc/` drives `nvim-rpc.js` and `nvim-backend.js` with no Electron:
+`test/rpc/` drives `src/main/nvim-rpc.js` and `src/main/nvim-backend.js` with no Electron:
 
 * `client.test.js` uses a **fake child process** (two `PassThrough` streams) so
   framing can be tested exactly: msgid pairing with out-of-order responses,
   error responses, notification dispatch, malformed and unknown frames ignored,
-  multi-message chunks and messages split across chunks, ext handles as
-  integers, and every failure mode (spawn error, exit, stream end, `close()`,
-  `EPIPE` on stdin). This is where the "a missing `nvim` must reject instead of
-  hanging" guarantee lives.
+  multi-message chunks and messages split across chunks, ext handles decoded to
+  integers (`Number`-typed, `===` for one window, keyable in a Map, decoded not
+  read at a fixed width), and every failure mode (spawn error, exit, stream end,
+  `close()`, `EPIPE` on stdin). This is where the "a missing `nvim` must reject
+  instead of hanging" guarantee lives.
 * `backend.test.js` drives a **real `nvim --embed`**: version and snapshot, a
   named file is not discarded, `:enew` only without a file, input only runs
   with a UI attached (both halves asserted), `on_lines` / `on_state` push
   contract, `setCursor`, `resize`, `execLua`, `command`, `stop()`, and the
-  missing-binary path.
+  missing-binary path. Real handles are asserted to decode to integers too, since
+  the ext ids come from `nvim_get_api_info` rather than from us.
 
 Every test in that file is `skip`ped with a reason when nvim is unavailable, so
 `npm run test:rpc` exits 0 on a machine without Neovim (verified with
@@ -89,9 +91,9 @@ rewritten to assert the cells Neovim draws.
 
 `test/engine/specs/oracle_spec.js` replays the same keys in a plain
 `nvim --embed` (`test/engine/oracle.js`, its own transport use, not
-`nvim-backend.js`) and in the app, and requires the buffer, the cursor and the
+`src/main/nvim-backend.js`) and in the app, and requires the buffer, the cursor and the
 mode to agree **after every key**. Keys are DOM-shaped, so both sides go through
-`src/keys.js`; no expectations are hand-written.
+`src/renderer/keys.js`; no expectations are hand-written.
 
 One protocol fact makes this subtle and is documented in `oracle.js`: while a
 prefix key (`g`, `r`, `m`, `"`, a count, a text object) is pending, Neovim
@@ -204,34 +206,34 @@ a session; a Neovim upgrade may change them (that is information, not noise).
 
 ## Modules
 
-`renderer.js` used to be one 1287-line file, which made most of its logic
+`src/renderer/renderer.js` used to be one 1287-line file, which made most of its logic
 impossible to test without a GPU. It is now split, with the pure parts
 `require()`-able from Node:
 
 | Module | Used for |
 | --- | --- |
-| `src/constants.js` | palette, metrics, `TAB_SPACES`, `DEBUG` |
-| `src/keys.js` | `toNvimKeys`, `SPECIAL_KEYS`, `MODE_LABELS` |
-| `src/editor.js` | the built-in editor |
-| `src/nvim-source.js` | byte/code-point conversion, `on_lines` deltas, cmdline/message patches |
-| `src/layout.js` | soft wrap, caret <-> visual line, scrolling, cell columns |
-| `src/shaders.js`, `src/atlas.js` | GLSL, glyph rasterisation |
-| `src/document.js` | which file to open (PHEDIT_FILE > argv > scratch); main process only |
-| `src/grid.js` | the cell model behind the grid UI (`grid_line`/scroll/clear) |
-| `src/highlights.js` | `hl_attr_define`/`default_colors_set`/`hl_group_set` resolved for drawing |
-| `src/ui-events.js` | redraw batch -> grid/highlight/cursor/mode (the only wire-format code) |
-| `src/grid-source.js` | the nvim source for the grid UI: cell grid plus the buffer-state channel |
-| `src/text-renderer.js` | `TextRenderer` (draws, owns the atlas and layout) |
-| `renderer.js` | boot: fonts, engine attach, animation loop, test surface |
+| `src/renderer/constants.js` | palette, metrics, `TAB_SPACES`, `DEBUG` |
+| `src/renderer/keys.js` | `toNvimKeys`, `SPECIAL_KEYS`, `MODE_LABELS` |
+| `src/renderer/editor.js` | the built-in editor |
+| `src/renderer/nvim-source.js` | byte/code-point conversion, `on_lines` deltas, cmdline/message patches |
+| `src/renderer/layout.js` | soft wrap, caret <-> visual line, scrolling, cell columns |
+| `src/renderer/shaders.js`, `src/renderer/atlas.js` | GLSL, glyph rasterisation |
+| `src/main/document.js` | which file to open (PHEDIT_FILE > argv > scratch); main process only |
+| `src/renderer/grid.js` | the cell model behind the grid UI (`grid_line`/scroll/clear) |
+| `src/renderer/highlights.js` | `hl_attr_define`/`default_colors_set`/`hl_group_set` resolved for drawing |
+| `src/renderer/ui-events.js` | redraw batch -> grid/highlight/cursor/mode (the only wire-format code) |
+| `src/renderer/grid-source.js` | the nvim source for the grid UI: cell grid plus the buffer-state channel |
+| `src/renderer/text-renderer.js` | `TextRenderer` (draws, owns the atlas and layout) |
+| `src/renderer/renderer.js` | boot: fonts, engine attach, animation loop, test surface |
 
 The renderer loads them as **classic scripts, in dependency order** (see
-`index.html`), because there is no build step and ES modules do not load over
+`src/renderer/index.html`), because there is no build step and ES modules do not load over
 `file://`. Each module is an IIFE that exports to `window.Phedit`, and falls
 back to `module.exports` when `typeof module === 'object'` — which is how Node
 tests import it:
 
 ```js
-const { computeLayout } = require('../../src/layout');   // Node
+const { computeLayout } = require('../../src/renderer/layout');   // Node
 const { layout } = window.Phedit;                        // renderer
 ```
 
@@ -256,7 +258,7 @@ This is the part that matters more than any single assertion.
   that, a keystroke or click still queued for the old engine can land in the new
   one - the failure looks like "the engine ignored a key" in an unrelated test.
   For the same reason every push from a superseded engine is dropped in
-  `main.js` (generation gate), not just its exit.
+  `src/main/main.js` (generation gate), not just its exit.
 
 Why this matters, concretely: the first version of this suite (`tools/nvimtest.js`)
 opened `/tmp/phedit-nvimtest.txt`, so the second run inherited the first run's

@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createHighlights, rgb } = require('../../src/highlights');
+const { createHighlights, rgb } = require('../../src/renderer/highlights');
 
 const hl = () => {
   const h = createHighlights();

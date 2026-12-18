@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { toNvimKeys, SPECIAL_KEYS, MODE_LABELS } = require('../../src/keys');
+const { toNvimKeys, SPECIAL_KEYS, MODE_LABELS } = require('../../src/renderer/keys');
 
 // DOM modifiers are named *Key on the event.
 const key = (k, mods = {}) => toNvimKeys({

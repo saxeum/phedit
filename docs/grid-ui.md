@@ -133,25 +133,25 @@ Two consequences worth stating up front:
 ## 4. Target architecture
 
 ```
-nvim --embed ──rpc──> nvim-backend.js ──patches──> renderer.js (main) ──ipc──> renderer.js (page)
+nvim --embed ──rpc──> src/main/nvim-backend.js ──patches──> src/renderer/renderer.js (main) ──ipc──> src/renderer/renderer.js (page)
                        (parses redraw)              (elects generation)        |
                                                                                v
-                                            src/grid-source.js  <--- src/grid.js + src/highlights.js
+                                            src/renderer/grid-source.js  <--- src/renderer/grid.js + src/renderer/highlights.js
                                                     |
-                                            src/text-renderer.js (grid path) --> atlas quads --> GL
+                                            src/renderer/text-renderer.js (grid path) --> atlas quads --> GL
 ```
 
 Modules:
 
 | Module | Responsibility | Testable without |
 | --- | --- | --- |
-| `src/grid.js` | cell model + `grid_line`/`grid_scroll`/`grid_clear`/`grid_resize`; `rowText(r)`, `cells(r)` | Electron, GL |
-| `src/highlights.js` | `hl_attr_define`, `default_colors_set`, `hl_group_set`; `resolve(hlId)` → `{fg, bg, bold, italic, underline, reverse}` | Electron, GL |
-| `src/grid-source.js` | the `TextSource` for the nvim path: `rows`, `caret`, `modeInfo`, `noteGrid`, `input`, `mouse`, `resize`; applies patches | nvim (pure data + injected api) |
+| `src/renderer/grid.js` | cell model + `grid_line`/`grid_scroll`/`grid_clear`/`grid_resize`; `rowText(r)`, `cells(r)` | Electron, GL |
+| `src/renderer/highlights.js` | `hl_attr_define`, `default_colors_set`, `hl_group_set`; `resolve(hlId)` → `{fg, bg, bold, italic, underline, reverse}` | Electron, GL |
+| `src/renderer/grid-source.js` | the `TextSource` for the nvim path: `rows`, `caret`, `modeInfo`, `noteGrid`, `input`, `mouse`, `resize`; applies patches | nvim (pure data + injected api) |
 | `src/backend/redraw.js` | event → patch translation (one patch per `flush`), incl. `hl_attr_define` bookkeeping | Electron |
-| `src/text-renderer.js` | `_renderLines()` (built-in Editor, unchanged) and `_renderGrid()` (cells, colours, underlines, caret) | - |
-| `src/atlas.js` | one atlas per face: `regular`, `bold`, `italic` (bold-italic falls back to bold) | - |
-| `nvim-backend.js` | the existing process/client wiring + the new events | - |
+| `src/renderer/text-renderer.js` | `_renderLines()` (built-in Editor, unchanged) and `_renderGrid()` (cells, colours, underlines, caret) | - |
+| `src/renderer/atlas.js` | one atlas per face: `regular`, `bold`, `italic` (bold-italic falls back to bold) | - |
+| `src/main/nvim-backend.js` | the existing process/client wiring + the new events | - |
 
 ### Transition strategy: two channels, one flag
 
@@ -172,7 +172,7 @@ and stopped being *drawn*; the chrome specs now assert grid cells.
 ### Interfaces
 
 ```js
-// src/grid.js
+// src/renderer/grid.js
 createGrid(width, height) -> Grid
 grid.resize(w, h)                 // grid_resize
 grid.clear()                      // grid_clear
@@ -182,7 +182,7 @@ grid.rowText(r) -> string         // trailing blanks trimmed; '' for a blank row
 grid.cells(r) -> [{text, hlId}]
 grid.size -> {width, height, wrap: boolean[]}
 
-// src/highlights.js
+// src/renderer/highlights.js
 createHighlights() -> Highlights
 hl.define(id, rgbAttr)            // hl_attr_define
 hl.defaults(rgbFg, rgbBg, rgbSp)  // default_colors_set
@@ -191,7 +191,7 @@ hl.resolve(hlId) -> {fg, bg, bold, italic, underline, undercurl, reverse}
 hl.normal -> {fg, bg}
 hl.id('StatusLine') -> number | 0
 
-// src/grid-source.js  (implements the TextSource contract used by the renderer)
+// src/renderer/grid-source.js  (implements the TextSource contract used by the renderer)
 new GridSource({ input, mouse, resize, onCursor })
 src.apply(patch)                  // one patch per flush
 src.rows, src.caret ({row, col, shape, percentage, blink}), src.mode
@@ -261,7 +261,7 @@ highlight with a background.
 
 * Click/drag/wheel: `nvim_input_mouse(button, action, modifier, 0, row, col)`
   with grid coordinates. `nvim_win_set_cursor`, `cpIndex`, `byteOffset` leave
-  the input path (they stay in `src/nvim-source.js` and the oracle tests until
+  the input path (they stay in `src/renderer/nvim-source.js` and the oracle tests until
   phase 6).
 * `grid_scroll` keeps the model in sync; `zz`/paging need no extra work.
 * Optional later: `win_viewport` + smooth scrolling interpolation.
@@ -287,7 +287,7 @@ visual-mode, wrap, linebreak, cmdline, message), 21-25 kB each,
 
 ### Phase 1 - grid + highlights model (no app changes) (done)
 
-* `src/grid.js`, `src/highlights.js`, dual-mode modules; unit tests in
+* `src/renderer/grid.js`, `src/renderer/highlights.js`, dual-mode modules; unit tests in
   `test/unit/grid.test.js` and `highlight.test.js` over the recorded fixtures.
 * Cases: `hl_id` inheritance, `repeat`, double-width `''`, `wrap` flag,
   partial-row writes (the rest of the row unchanged), `grid_scroll` up/down/left,
@@ -296,7 +296,7 @@ visual-mode, wrap, linebreak, cmdline, message), 21-25 kB each,
 * Acceptance: applying a recorded batch produces exactly the row text and
   highlight ids a real TUI would show; zero Electron.
 
-Delivered: `src/grid.js`, `src/highlights.js`, `src/ui-events.js` (event -> model
+Delivered: `src/renderer/grid.js`, `src/renderer/highlights.js`, `src/renderer/ui-events.js` (event -> model
 translation) with `test/unit/{grid,highlights,ui-events}.test.js`: 101 unit tests,
 34 of them replaying the recorded batches. The fixtures now assert, from real
 bytes: `  1 this is very interesting.`, `~`, the truncated statusline with its
@@ -327,7 +327,7 @@ difference.
 ### Phase 2 - backend protocol + grid rendering behind a flag (done)
 
 * `src/backend/redraw.js` (event → patch per `flush`), backend wiring, preload
-  channel, `src/grid-source.js`, `_renderGrid()`.
+  channel, `src/renderer/grid-source.js`, `_renderGrid()`.
 * `nvim_ui_attach(cols, rows, { ext_linegrid: true, rgb: true })`, no
   `ext_cmdline`/`ext_messages`; keep the Lua state wiring.
 * (the `PHEDIT_UI` flag was used during the migration and removed in phase 6.)
@@ -345,7 +345,7 @@ difference.
   keystroke p95 inside one frame).
 
 Delivered: `ext_linegrid` attach (no `ext_cmdline`/`ext_messages`), one patch per
-`flush` (raw events, translated in the page by `ui-events.js`), `src/grid-source.js`
+`flush` (raw events, translated in the page by `ui-events.js`), `src/renderer/grid-source.js`
 (grid + buffer channels side by side), `_renderGrid()` (cells, background rects,
 underlines, caret from `mode_info`), mouse via `nvim_input_mouse`, and
 `test/engine/specs/grid_spec.js`. (It was behind a `PHEDIT_UI` flag during the
@@ -446,7 +446,7 @@ Findings:
   it. The bottom stop is now 0.5em, which buys an extra row (30 -> 31 at dpr 2)
   and leaves ~12 CSS px below the command line; a test asserts the gap stays
   under one row.
-* **Adding a constant is not exporting it.** `src/constants.js` ends with an
+* **Adding a constant is not exporting it.** `src/renderer/constants.js` ends with an
   explicit `api` object; a new constant used by the renderer was `undefined`
   there, so `rows` became `NaN`, `Math.max(1, NaN)` stayed `NaN`, and nvim
   silently kept its previous grid size. The symptom was "the layout did not
@@ -502,8 +502,8 @@ pending; exiting the shell and `:q!` is the working path.
 
 Done so far:
 
-* `PHEDIT_UI` is gone: the nvim engine is always the grid. `main.js` and
-  `nvim-backend.js` no longer branch on it.
+* `PHEDIT_UI` is gone: the nvim engine is always the grid. `src/main/main.js` and
+  `src/main/nvim-backend.js` no longer branch on it.
 * `ext_linegrid` only: no `ext_cmdline`/`ext_messages`, and the per-event
   cmdline/message parsing is deleted from the backend, along with the `nvim:ui`
   IPC channel, `preload.onUi`, and the renderer's patch handler.
@@ -525,7 +525,7 @@ Also done:
   message area, status row or `showcmd`; Neovim draws all of them as cells. The
   line renderer is now only the built-in editor's, with its caret and placeholder.
 * **The nvim state channel is what remains**, and it is named for what it is
-  (`src/nvim-source.js`): buffer text (coalesced), buffer cursor, mode, name,
+  (`src/renderer/nvim-source.js`): buffer text (coalesced), buffer cursor, mode, name,
   `'modified'` - the frame snapshot and the oracle need exactly that. Drawing is
   the grid's alone.
 * Dead constants (`STATUS_COLOR`, `MESSAGE_ERROR_COLOR`, `ERROR_MESSAGE_KINDS`)
@@ -626,7 +626,7 @@ updated to describe the grid as the only nvim path.
 ## 12. First three tasks
 
 1. `tools/capture-ui.js` + `test/fixtures/ui/*.json` (phase 0).
-2. `src/grid.js` + `src/highlights.js` with their unit tests over those
+2. `src/renderer/grid.js` + `src/renderer/highlights.js` with their unit tests over those
    fixtures (phase 1).
 3. `src/backend/redraw.js` + `_renderGrid()` behind `PHEDIT_UI=grid`, and
    `grid_spec` with the `set number` screenshot as the first acceptance frame

@@ -17,7 +17,7 @@ Status: `done` / `active` / `next` / `later`.
 | Milestone 1 | Renderer `snapshot()`, `window.__phedit.restart()`, engine generation guard, `PHEDIT_QUIT_ON_EXIT`, child cleanup on exit, harness, 8 specs, one Electron process per spec file | `applyUi()` threw on `cmdline_hide` (`cpPos` on `null`), killing `invalidate()`; Esc only repainted by luck |
 | Protocol verification | Probed nvim 0.11.3 directly: raw `redraw` events, a grid-attached UI, `nvim_get_api_info` UI metadata, Neovim's own screen tests | A typed command sends `msg_clear` then `msg_show` with `replace_last=false`; the same command through `nvim_exec_lua` sends `replace_last=true`. The TUI shows every printed line, so message assertions must type the command |
 | Suite fixes | Corrected expectations to the verified behaviour; recorded 3 gaps as pendings | Ctrl keys never reach the engine; paste never reaches it; the message area is not cleared after the hit-enter prompt |
-| Split | Extracted `src/constants.js`, `keys.js`, `editor.js`, `nvim-source.js`, `layout.js`, `shaders.js`, `atlas.js`, `text-renderer.js`; `renderer.js` is boot only | `Ctrl+<` emitted the invalid `<C-<>`; `editortest` had a fixed-800 ms race; a missing import was invisible until page exceptions were reported |
+| Split | Extracted `src/renderer/constants.js`, `keys.js`, `editor.js`, `nvim-source.js`, `layout.js`, `shaders.js`, `atlas.js`, `text-renderer.js`; `src/renderer/renderer.js` is boot only | `Ctrl+<` emitted the invalid `<C-<>`; `editortest` had a fixed-800 ms race; a missing import was invisible until page exceptions were reported |
 | Unit suite | 67 tests over keys, editor, nvim source, layout, document precedence | Byte/code-point round trips, `on_lines` delete count, the `cmdline_hide` regression, wide-glyph cell maths |
 | Protocol tier | 33 tests: fake child for framing/dispatch/failure, real nvim for lifecycle, the UI-attach requirement, and the `on_lines`/`on_state` push contract | `startNvim()` awaited `nvim_get_api_info` forever when the binary was missing (spawn emits `error`, never `exit`), so the app hung instead of falling back |
 | Engine suite | 7 more spec files (`modes`, `showcmd`, `wrap`, `file`, `resize`, `scroll`, `multibyte`), 15 files / 88 assertions in total | `:e!` reloads the buffer, which makes nvim **detach** the buffer callbacks; the app only re-attached when the buffer changed, so after a reload every delta was dropped and the view kept stale text. Also: `:w {file}` does not rename or clear 'modified' (verified, not assumed), and `electron . notes.md` silently opened the scratch document instead of the file |
@@ -25,12 +25,12 @@ Status: `done` / `active` / `next` / `later`.
 | Render tier | 6 assertions: four phases, ink-box tiles, 1:1 quads, palette-only pixels, zoom/atlas rebuild, two PNG goldens | The atlas is one face and one size; a tile for `l` at 32 px is 14 px wide (Monofur's stems flare), so "thin" is a cell comparison, not a pixel count |
 | CI + lint | `tools/lint.js` (no new deps), GitHub Actions: lint/unit, rpc matrix (2 OS x stable+nightly nvim), engine (xvfb on Linux), render on a pinned macOS runner | No CI existed at all; two permanent `console.log`s violated the project's own rule and are now behind `DEBUG` |
 | Perf + fidelity gates | `test/perf/baseline.json` (keystroke p50 4.9 / p95 8.5 ms, frame mean 0.20 ms) and a test that reads the framebuffer back and compares it to Chromium's own canvas rasterisation | The listener measuring an inverted cell: a block caret is drawn as a filled cell with the glyph in the background colour, so the comparison must keep the caret off the sampled row. Result: **0 channel difference** for `g a W e` |
-| Grid phases 0-1 | `tools/capture-ui.js` (7 deterministic sessions from a real nvim), `src/grid.js`, `src/highlights.js`, `src/ui-events.js`, 34 fixture-driven unit tests | `mode_change` sends descriptive names, attr ids are shared across groups, `-u NONE` defaults are Neovim's palette (so the app must apply its own unless a colorscheme is set), and `'wrap'` without `'linebreak'` hard-breaks mid-word |
-| Grid phase 2 | `ext_linegrid` behind `PHEDIT_UI=grid`, one patch per `flush`, `src/grid-source.js`, `_renderGrid()`, `grid_spec` (6 assertions) | Handlers must be registered before `nvim_ui_attach` or the first frame is lost; a 3-component colour means `alpha = NaN` and every quad vanishes; the last row keeps the last command (as the TUI does), so an assertion expecting it to clear was wrong |
+| Grid phases 0-1 | `tools/capture-ui.js` (7 deterministic sessions from a real nvim), `src/renderer/grid.js`, `src/renderer/highlights.js`, `src/renderer/ui-events.js`, 34 fixture-driven unit tests | `mode_change` sends descriptive names, attr ids are shared across groups, `-u NONE` defaults are Neovim's palette (so the app must apply its own unless a colorscheme is set), and `'wrap'` without `'linebreak'` hard-breaks mid-word |
+| Grid phase 2 | `ext_linegrid` behind `PHEDIT_UI=grid`, one patch per `flush`, `src/renderer/grid-source.js`, `_renderGrid()`, `grid_spec` (6 assertions) | Handlers must be registered before `nvim_ui_attach` or the first frame is lost; a 3-component colour means `alpha = NaN` and every quad vanishes; the last row keeps the last command (as the TUI does), so an assertion expecting it to clear was wrong |
 | Grid phase 3 | Face atlases (bold/italic), underline variants, `special` colours, `grid_colour_spec` | A declared `@font-face` is not a loaded one: canvas substituted the regular face until `document.fonts.load('bold ...')` resolved, so "bold" text was not bold. `capturePage()` also invents ghost glyphs (compositor), while `readPixels` is clean — screenshots are not evidence, pixels are |
 | Grid is the default | `run-all.js` runs every engine spec with `PHEDIT_UI=grid`; the chrome specs assert cells; `wrap`/`scroll`/`resize` specs deleted (Neovim owns those) and their coverage moved into the grid specs | Two specs that "passed" in buffer mode were asserting state the grid path no longer produces (`statusLabel`, `cmdline.pos`, local `scroll`): the suite had been validating the path we intend to delete. `render`/`perf` now pin line mode explicitly, and the perf tier needs re-pointing at the grid in phase 6 |
 | Config and safe mode | `PHEDIT_USER_CONFIG` / `PHEDIT_NVIM_ARGS` / `PHEDIT_STARTUP_TIMEOUT_MS`; a non-default config is probed headless before the real engine spawns; `customization_spec` + `safemode_spec` | A second engine spawned into Electron right after a SIGKILLed one exited with code 1 and no stderr (twice, and not in Node), so the fallback became a pre-flight probe instead of spawn-kill-spawn. Also: `:echomsg` through `nvim_command` does not redraw, and a displayed message is cleared by the next redraw - so the notice is `nvim_echo` after the UI has settled |
-| Theme and syntax | `src/theme.js`: Tokyo Night Storm as a highlight set plus `syntax on`/`filetype on`, applied when `g:colors_name` is nil; `theme_spec` asserts group colours, the terminal ANSI palette, and the ink pixels of a comment/keyword/string | A stock instance has `syntax` and `filetype` off, so the grid looked like plain text; and the palette only reached `Normal`, so everything else was stock Neovim. The pixel check then found that `reset()` dropped the highlight table on restart - invisible to text snapshots |
+| Theme and syntax | `src/main/theme.js`: Tokyo Night Storm as a highlight set plus `syntax on`/`filetype on`, applied when `g:colors_name` is nil; `theme_spec` asserts group colours, the terminal ANSI palette, and the ink pixels of a comment/keyword/string | A stock instance has `syntax` and `filetype` off, so the grid looked like plain text; and the palette only reached `Normal`, so everything else was stock Neovim. The pixel check then found that `reset()` dropped the highlight table on restart - invisible to text snapshots |
 | Keys and paste | Ctrl goes to Neovim (only Cmd is intercepted for font size); paste is a bracketed `nvim_paste`; six pendings promoted to passing tests | The pending machinery paid for itself: it reported "marked pending but now passes" for every one of them the moment the fix landed, so the promotion was mechanical rather than a memory test. Two of my own new assertions were wrong in the usual way: `expect({mode:'c'})` matched the pre-key frame, and the grid row is rstripped (`:set ` arrives as `:set`) |
 | Grid phase 5 | `terminal_spec`: shell output, `term://` statusline, `-- TERMINAL --`, ANSI colours resolved to red/green cells | Leaving terminal mode by key needs CTRL-\ CTRL-N, so the ctrl-key gap also strands you in a terminal (the working exit is `exit` + `:q!`) |
 | Grid phase 6 | `PHEDIT_UI` removed (nvim is always the grid), `ext_cmdline`/`ext_messages` and the `nvim:ui` channel deleted, `nvim:set-cursor` deleted, `render_spec` on the built-in editor, `perf_spec` re-pointed at the grid | The instrumented "echo" metric silently changed meaning: in grid mode a key resolves on the first patch that bumps the revision, which in a terminal can be the prompt redraw. Terminal echo is now measured by watching the terminal caret: p50 18.7 ms, which is Neovim's `REFRESH_DELAY` plus the pty |
@@ -53,7 +53,7 @@ restart.
 npm test                       # lint + unit + rpc + engine
   lint         63 files                                          PASS
   test/unit   102 tests   ~150 ms    no Electron, no nvim        PASS
-  test/rpc     34 tests    ~4 s      real nvim, no Electron      PASS
+  test/rpc     41 tests    ~4 s      real nvim, no Electron      PASS
   test/engine  23 files   150 pass, 0 pending, 9 tier-gated      PASS
 npm run test:render  (PIXEL_TEST=1)   8 + 5 assertions, 2 goldens, 1 pending   PASS
 npm run test:perf    (PERF_TEST=1)    echo p50 1.8 ms / p95 2.9 ms PASS
@@ -87,7 +87,7 @@ architecture (architecture B in docs/nvim-rpc.md) does not exist yet.
 | --- | --- | --- |
 | 0 | Hermetic harness: fresh engine and document per test, eventual-state polling | done |
 | 1 | Frame surface (`snapshot()`, `expect()`, `pending()`, restart IPC) and first specs | done |
-| 1b | Split `renderer.js` so pure logic is `require()`-able | done |
+| 1b | Split `src/renderer/renderer.js` so pure logic is `require()`-able | done |
 | 2 | `test/unit` — pure JS | done |
 | 2b | `test/rpc` — protocol layer without Electron | done |
 | 3 | `test/engine` — full spec suite | done (15 files, 88 assertions) |
@@ -99,13 +99,17 @@ architecture (architecture B in docs/nvim-rpc.md) does not exist yet.
 
 ### 2b. `test/rpc`
 
-`nvim-rpc.js` framing and dispatch against a fake child, then `nvim-backend.js`
+`src/main/nvim-rpc.js` framing and dispatch against a fake child, then `src/main/nvim-backend.js`
 against real nvim:
 
 - msgid pairing with out-of-order pipelined responses, error responses,
   notification dispatch, unknown methods and malformed frames ignored.
 - Reject on exit, reject after `close()`, multi-frame and multi-message chunks,
-  integer ext handles, no unhandled rejections.
+  no unhandled rejections.
+- Handles: ext types 0/1/2 (Buffer/Window/Tabpage) decode to plain integers, so
+  one window compares `===` to itself and keys a Map; the payload is `decode`d
+  (a fixed-width read throws), a decode failure is fatal to the channel rather
+  than a hang, and an unregistered ext type stays `ExtData`.
 - Lifecycle: `--embed` without a UI queues input forever (the reason the app
   attaches one), `:enew` only when there is no file, `setCursor`, `resize`,
   `execLua`, `command`, `stop()`.
