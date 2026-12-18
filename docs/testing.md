@@ -51,16 +51,11 @@ Env vars:
 
 ## Protocol tier
 
-`test/rpc/` drives `src/main/nvim-rpc.js` and `src/main/nvim-backend.js` with no Electron:
+`test/rpc/` drives `src/main/nvim-backend.js` with no Electron. The client it
+uses is [nvim-lib](https://github.com/saxeum/nvim-lib), factored out and shared
+with gryce; its own suite lives there (`npm test` in that repository covers the
+fake-child framing cases and a real nvim).
 
-* `client.test.js` uses a **fake child process** (two `PassThrough` streams) so
-  framing can be tested exactly: msgid pairing with out-of-order responses,
-  error responses, notification dispatch, malformed and unknown frames ignored,
-  multi-message chunks and messages split across chunks, ext handles decoded to
-  integers (`Number`-typed, `===` for one window, keyable in a Map, decoded not
-  read at a fixed width), and every failure mode (spawn error, exit, stream end,
-  `close()`, `EPIPE` on stdin). This is where the "a missing `nvim` must reject
-  instead of hanging" guarantee lives.
 * `backend.test.js` drives a **real `nvim --embed`**: version and snapshot, a
   named file is not discarded, `:enew` only without a file, input only runs
   with a UI attached (both halves asserted), `on_lines` / `on_state` push

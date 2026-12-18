@@ -140,7 +140,9 @@ working around the above:
 ```
 
 with `@msgpack/msgpack`'s `encode` and `decodeMultiStream` doing the framing, and
-`nvim_get_api_info` used only to learn the channel id. See `src/main/nvim-rpc.js`.
+`nvim_get_api_info` used only to learn the channel id. The client itself now
+lives in [nvim-lib](https://github.com/saxeum/nvim-lib), shared with gryce;
+`src/main/nvim-backend.js` wires it up and owns the child process.
 
 Handles leave as plain integers but come back as msgpack **ext** types: the reply
 to `nvim_get_current_win` is `c7 03 01 cd 03 e8` -- ext type 1, whose payload is

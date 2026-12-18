@@ -53,7 +53,8 @@ restart.
 npm test                       # lint + unit + rpc + engine
   lint         63 files                                          PASS
   test/unit   102 tests   ~150 ms    no Electron, no nvim        PASS
-  test/rpc     41 tests    ~4 s      real nvim, no Electron      PASS
+  test/rpc     18 tests    ~4 s      real nvim, no Electron      PASS
+                                    (client suite moved to nvim-lib)
   test/engine  23 files   150 pass, 0 pending, 9 tier-gated      PASS
 npm run test:render  (PIXEL_TEST=1)   8 + 5 assertions, 2 goldens, 1 pending   PASS
 npm run test:perf    (PERF_TEST=1)    echo p50 1.8 ms / p95 2.9 ms PASS
@@ -99,8 +100,8 @@ architecture (architecture B in docs/nvim-rpc.md) does not exist yet.
 
 ### 2b. `test/rpc`
 
-`src/main/nvim-rpc.js` framing and dispatch against a fake child, then `src/main/nvim-backend.js`
-against real nvim:
+`src/main/nvim-backend.js` against real nvim (the client itself is now
+[nvim-lib](https://github.com/saxeum/nvim-lib), with its own suite):
 
 - msgid pairing with out-of-order pipelined responses, error responses,
   notification dispatch, unknown methods and malformed frames ignored.
