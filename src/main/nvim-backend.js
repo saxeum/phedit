@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { NvimRpc } = require('./nvim-rpc');
-const { THEME_LUA } = require('./src/theme');
+const { THEME_LUA } = require('./theme');
 
 // Installed once with nvim_exec_lua. Pushes line deltas and cursor/mode state
 // to `chan` (our own connection).

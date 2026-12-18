@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
-const { resolveDocument } = require('../../src/document');
+const { resolveDocument } = require('../../src/main/document');
 
 const FALLBACK = '/data/untitled.txt';
 const resolve = (env, argv) => resolveDocument({ env, argv, fallback: FALLBACK });

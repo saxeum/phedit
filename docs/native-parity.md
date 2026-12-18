@@ -27,7 +27,7 @@ identical) and the text content (Neovim owns it). Three things are not:
 | | left (phedit) | right (Neovim in Ghostty) |
 | --- | --- | --- |
 | font | Monofur Nerd Font Mono | Monofur Nerd Font Mono |
-| font file | `fonts/MonofurNerdFontMono-Regular.ttf` | `~/Library/Fonts/...` (same MD5) |
+| font file | `src/renderer/fonts/MonofurNerdFontMono-Regular.ttf` | `~/Library/Fonts/...` (same MD5) |
 | font size | `fontPx = 52` device px (`zoom 1.6105`, dpr 2) | `font-size = 22` in Ghostty, 52 device px |
 | cell | 26 x 75 device px | 26 x 52 device px |
 | grid in this window (1505x1912) | 50 x 23 | 58 x 36 |
@@ -53,7 +53,7 @@ So the numbers below are properties of the app, not of the capture.
 
 ## Finding 1: the leading is 1.45 em, the font asks for 1.00 em
 
-`src/constants.js` sets `LINE_HEIGHT_EM = 1.45`, and `_syncSurface()` multiplies
+`src/renderer/constants.js` sets `LINE_HEIGHT_EM = 1.45`, and `_syncSurface()` multiplies
 the font size by it: `lineH = round(fontPx * 1.45)` = 75 px at 52 px.
 
 The font's own metrics, from `hhea` (`ascent 1952`, `descent 452`, `lineGap 0`
@@ -93,7 +93,7 @@ the right pane fits "rendered with". It also means the two windows show
 different parts of the file, which is the most visible difference in the
 screenshot after the leading.
 
-The top margin is not arbitrary: `main.js` creates the window with
+The top margin is not arbitrary: `src/main/main.js` creates the window with
 `titleBarStyle: 'hiddenInset'` (line 231), so the traffic lights float over the
 content and the text has to start below them. Ghostty instead has a real title
 bar above the terminal, which is where its "nvim README.md" title comes from.
@@ -288,7 +288,7 @@ python3 tools/measure-glyphs.py
 python3 - <<'PY'
 from PIL import Image, ImageDraw, ImageFont
 import numpy as np
-font = ImageFont.truetype("fonts/MonofurNerdFontMono-Regular.ttf", 52)
+font = ImageFont.truetype("src/renderer/fonts/MonofurNerdFontMono-Regular.ttf", 52)
 img = Image.new("L", (120, 120), 0)
 ImageDraw.Draw(img).text((30, 70), "o", font=font, fill=255, anchor="ls")
 print("free type ink:", np.asarray(img).sum() / 255)   # 193.3 of the 199.6 outline

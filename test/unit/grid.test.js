@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createGrid } = require('../../src/grid');
+const { createGrid } = require('../../src/renderer/grid');
 
 const grid = (w = 10, h = 3) => createGrid(w, h);
 const texts = (g, r) => g.cells(r).map((c) => c.text).join('');

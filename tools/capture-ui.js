@@ -16,8 +16,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { NvimRpc } = require('../nvim-rpc');
-const { resolveNvim } = require('../nvim-backend');
+const { NvimRpc } = require('../src/main/nvim-rpc');
+const { resolveNvim } = require('../src/main/nvim-backend');
 
 const OUT_DIR = path.join(__dirname, '..', 'test', 'fixtures', 'ui');
 const COLS = 50;

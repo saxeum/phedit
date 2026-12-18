@@ -129,14 +129,10 @@ cell per frame was 4.4x of the whole frame budget.
 
 | Path | Purpose |
 | --- | --- |
-| `main.js` | window, colour profile / GPU switches, menu, IPC bridge, engine spawn |
-| `renderer.js` | boot: fonts, engine attach, test surface, window title |
-| `src/` | grid model, ui-events, highlights, atlas, text renderer, layout, keys, theme, document |
-| `nvim-rpc.js` | ~100-line msgpack-rpc client (requests/notifications) |
-| `nvim-backend.js` | spawns `nvim --embed`, Lua push wiring, input/resize/paste |
-| `preload.js` | sandboxed `contextBridge` API for the Neovim engine |
-| `index.html` | `@font-face` for the bundled TTFs, canvas |
-| `fonts/` | Monofur Nerd Font Mono (regular, bold, italic) |
+| `src/main/` | Electron main process: `main.js` (window, GPU switches, menu, IPC, engine spawn), `nvim-rpc.js` (msgpack-rpc client), `nvim-backend.js` (spawns `nvim --embed`, Lua push wiring, input/resize/paste), `document.js`, `theme.js` |
+| `src/preload/preload.js` | sandboxed `contextBridge` API for the Neovim engine |
+| `src/renderer/` | the page: `index.html`, `renderer.js` (boot), `fonts/` (Monofur Nerd Font Mono), and the dual-mode modules below |
+| `src/renderer/` modules | grid model, ui-events, highlights, atlas, text renderer, layout, keys |
 | `test/unit/` | pure-logic tests (`node --test`) |
 | `test/rpc/` | msgpack-rpc framing (fake child) and the nvim backend lifecycle |
 | `test/engine/` | functional specs: 23 files, frame snapshots, `expect`/`waitFor` |
@@ -183,10 +179,10 @@ Tiers, conventions and how to add a spec are in [docs/testing.md](docs/testing.m
 
 ## Changing the palette or typeface
 
-- Palette: `COLORS` in `src/theme.js` (and `backgroundColor` in `main.js` and
-  `index.html`, so the window does not flash white on launch).
-- Typeface: drop a TTF into `fonts/`, then update the `@font-face` blocks in
-  `index.html`, `FONT_FAMILY` in `src/constants.js`, and re-record
+- Palette: `COLORS` in `src/main/theme.js` (and `backgroundColor` in `src/main/main.js` and
+  `src/renderer/index.html`, so the window does not flash white on launch).
+- Typeface: drop a TTF into `src/renderer/fonts/`, then update the `@font-face` blocks in
+  `src/renderer/index.html`, `FONT_FAMILY` in `src/renderer/constants.js`, and re-record
   `test/render/glyph-area.json` with `tools/measure-glyphs.py`.
 
 ## Licence

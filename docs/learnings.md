@@ -130,7 +130,7 @@ before touching the engine, the renderer or the test harness.
 
 ## Constants and layout
 
-26a. `src/constants.js` exports an explicit `api` object. Adding a constant to
+26a. `src/renderer/constants.js` exports an explicit `api` object. Adding a constant to
     the module but not to that object gives `undefined` at the point of use; with
     arithmetic that becomes `NaN`, and `Math.max(1, NaN)` is `NaN`. Symptoms are
     silent: nvim keeps the old grid size, nothing throws. Check the export list

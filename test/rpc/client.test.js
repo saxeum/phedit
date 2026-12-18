@@ -10,7 +10,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const { encode, decode } = require('@msgpack/msgpack');
 
-const { NvimRpc } = require('../../nvim-rpc');
+const { NvimRpc } = require('../../src/main/nvim-rpc');
 
 /** A ChildProcess-shaped object whose stdin/stdout we drive by hand. */
 class FakeChild extends EventEmitter {

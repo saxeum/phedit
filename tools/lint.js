@@ -37,7 +37,7 @@ function walk(dir, out = []) {
 
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{1F000}-\u{1F2FF}\u{2600}-\u{27BF}\u{FE0F}\u{1F1E6}-\u{1F1FF}]/u;
 
-const APP_FILES = /^(main|renderer|preload|nvim-rpc|nvim-backend)\.js$|^src\//;
+const APP_FILES = /^src\/(main|preload|renderer)\//;
 const files = walk(ROOT).filter((file) => /\.(js|json|md|html|yml|yaml)$/.test(file));
 
 for (const file of files) {
@@ -71,17 +71,21 @@ for (const file of files) {
   const breakpoint = lines.findIndex((l) => !/^\s*(\/\/|\*)/.test(l) && /\bdebugger\b/.test(l));
   if (breakpoint >= 0) fail(file, breakpoint + 1, 'breakpoint statement');
 
-  // Main-process-only modules are plain CommonJS; everything else in src/ is a
-  // dual-mode module for the renderer as well.
-  const MAIN_ONLY = new Set(['src/document.js', 'src/theme.js']);
-  if (!rel.startsWith('src/') || MAIN_ONLY.has(rel)) {
-    if (MAIN_ONLY.has(rel) && !/module\.exports/.test(text)) {
+  // src/renderer/*.js are the dual-mode modules: `require()` in Node (unit
+  // tests), `window.Phedit` in the page. src/main/ and src/preload/ are plain
+  // CommonJS for the Electron main process (they never reach the page).
+  if (/^src\/(main|preload)\//.test(rel)) {
+    // main.js and preload.js are entry points (Electron loads them, nothing
+    // requires them); everything else there exports for a consumer.
+    const entry = /\/(main|preload)\.js$/.test(rel);
+    if (!entry && !/module\.exports/.test(text)) {
       fail(file, 0, `${rel} is a plain CommonJS module for the main process`);
     }
     continue;
   }
+  if (!rel.startsWith('src/renderer/')) continue;
   if (!/window\.Phedit/.test(text) || !/module\.exports/.test(text)) {
-    fail(file, 0, 'src module must export to window.Phedit and module.exports');
+    fail(file, 0, 'src/renderer module must export to window.Phedit and module.exports');
   }
 }
 

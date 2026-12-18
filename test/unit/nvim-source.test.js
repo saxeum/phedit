@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { NvimSource } = require('../../src/nvim-source');
+const { NvimSource } = require('../../src/renderer/nvim-source');
 
 const fakeApi = () => {
   const calls = [];

@@ -13,8 +13,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
 
-const { startNvim, resolveNvim } = require('../../nvim-backend');
-const { NvimRpc } = require('../../nvim-rpc');
+const { startNvim, resolveNvim } = require('../../src/main/nvim-backend');
+const { NvimRpc } = require('../../src/main/nvim-rpc');
 
 const BIN = resolveNvim();
 const HAS_NVIM = (() => {

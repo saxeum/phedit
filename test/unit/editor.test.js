@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { Editor } = require('../../src/editor');
+const { Editor } = require('../../src/renderer/editor');
 
 const make = (text = '') => {
   const ed = new Editor();

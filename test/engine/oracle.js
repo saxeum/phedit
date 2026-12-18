@@ -9,9 +9,9 @@
 
 const { spawn } = require('node:child_process');
 
-const { NvimRpc } = require('../../nvim-rpc');
-const { resolveNvim } = require('../../nvim-backend');
-const { toNvimKeys } = require('../../src/keys');
+const { NvimRpc } = require('../../src/main/nvim-rpc');
+const { resolveNvim } = require('../../src/main/nvim-backend');
+const { toNvimKeys } = require('../../src/renderer/keys');
 
 /** DOM-shaped key spec -> Nvim key notation, exactly as the renderer does it. */
 function domKeyToNvim(key) {

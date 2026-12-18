@@ -140,7 +140,7 @@ working around the above:
 ```
 
 with `@msgpack/msgpack`'s `encode` and `decodeMultiStream` doing the framing, and
-`nvim_get_api_info` used only to learn the channel id. See `nvim-rpc.js` (~100
+`nvim_get_api_info` used only to learn the channel id. See `src/main/nvim-rpc.js` (~100
 lines). API ext types (Buffer/Window handles) are plain integers on the wire, which
 is why no "API generation" step is needed.
 
@@ -229,9 +229,9 @@ grid is a natural fit if/when we go that way.
 
 - `NVIM=1 npm start` (`npm run nvim`) starts the engine; without it the built-in
   editor is used, so the app has no hard dependency on Neovim being installed.
-- `main.js` spawns Nvim, forwards renderer input, and pushes `nvim:lines` /
-  `nvim:state` to the window; `preload.js` exposes a six-method bridge.
-- `renderer.js` has two interchangeable text sources: the local `Editor` and
+- `src/main/main.js` spawns Nvim, forwards renderer input, and pushes `nvim:lines` /
+  `nvim:state` to the window; `src/preload/preload.js` exposes a six-method bridge.
+- `src/renderer/renderer.js` has two interchangeable text sources: the local `Editor` and
   `NvimSource` (same `lines`/`row`/`col`/`scroll` interface). The renderer keeps
   ownership of wrap, scroll, caret placement and quality; the caret is a thin bar
   in insert-like modes and a terminal-style block otherwise.
