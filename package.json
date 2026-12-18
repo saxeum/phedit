@@ -29,7 +29,7 @@
     "neovim": "^5.5.0"
   },
   "dependencies": {
-    "nvim-lib": "github:saxeum/nvim-lib#v0.1.0"
+    "nvim-lib": "github:saxeum/nvim-lib#v0.1.2"
   },
   "allowScripts": {
     "electron@39.8.10": true
