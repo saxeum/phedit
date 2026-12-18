@@ -135,6 +135,30 @@ other pixel invariants (canvas equality, ink-vs-outline, palette-only, zoom) are
 what gate such a machine. Re-record with `npm run test:golden` if the renderer
 changes on purpose.
 
+## CI
+
+`.github/workflows/test.yml` runs five jobs, cheap to expensive: `lint` (lint and
+the pure-JS unit tests), `rpc` (msgpack framing and the engine lifecycle against
+a real Neovim, no Electron, one OS because the framing is pure JS), `engine`
+(the real app on Ubuntu and macOS against the Neovim the fixtures were recorded
+with), `render` (framebuffer vs the app's own rasterisation, glyph ink against
+the font outlines, the PNG goldens at a pinned dpr), and `test`, which needs them
+all and exists only because branch protection names a status check and a matrix
+cell is not a stable name.
+
+Neovim is pinned (`NVIM_PINNED`) for the same reason the goldens are: fixtures
+recorded with 0.11.3 describe the engine we test, not "whatever latest is" -
+which turned out to be 0.13, where `nvim_get_mode` without an attached UI is
+answered instead of blocked. `test/perf` runs on the render job but is
+`continue-on-error`: a shared virtualised runner is an order of magnitude slower
+than a development machine, so its numbers are a report, not a gate.
+
+Tracking newer Neovim is a *scheduled* workflow (`upstream.yml`, weekly) rather
+than extra per-push jobs: drift is worth knowing about weekly, and a
+non-blocking job on every push teaches people to ignore red. When it fails,
+reproduce with that version, fix or record the difference, then move
+`NVIM_PINNED` and re-record the fixtures and goldens.
+
 ## Perf tier
 
 `test/engine/specs/perf_spec.js` measures what the project is for:

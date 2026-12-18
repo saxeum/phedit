@@ -1,0 +1,69 @@
+name: upstream
+
+# Neovim moves; phedit should know before a user does. This is the drift check,
+# and it is deliberately *not* part of the per-push workflow: a non-blocking job
+# on every commit only teaches people to ignore red. Weekly, plus on demand.
+#
+# It runs the same two tiers that gate a push (rpc and engine) against stable and
+# nightly, and is expected to fail when Neovim changes something. When it does:
+# reproduce locally with the same version, fix or record the difference, and put
+# the new version in `NVIM_PINNED` in test.yml once the fixtures are re-recorded.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        nvim: [stable, nightly]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - name: Install Neovim (${{ matrix.nvim }})
+        run: |
+          set -e
+          case "${{ runner.os }}" in
+            Linux) asset=nvim-linux-x86_64.tar.gz ;;
+            macOS) asset=nvim-macos-arm64.tar.gz ;;
+          esac
+          case "${{ matrix.nvim }}" in
+            stable) base=https://github.com/neovim/neovim/releases/latest/download ;;
+            nightly) base=https://github.com/neovim/neovim-releases/releases/download/nightly ;;
+          esac
+          curl -fsSL -o /tmp/nvim.tar.gz "$base/$asset"
+          mkdir -p "$HOME/nvim"
+          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
+          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
+      - run: nvim --version
+      - run: npm ci
+      - name: Install xvfb
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Fix the Electron sandbox (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - run: npm run test:rpc
+      - name: engine (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run test:engine
+      - name: engine (macOS)
+        if: runner.os == 'macOS'
+        run: npm run test:engine

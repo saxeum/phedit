@@ -215,7 +215,13 @@ Startup measurement ([customization.md](customization.md) item 2) follows: time 
 config's startup separately from keystroke latency, so a plugin-heavy config does
 not look like phedit being slow.
 
-Known debt after that, in order: the attributed-cell pixel pending (phase 3
-found it; ~6% of channels differ while regular text is at 0), the `hl`/`hlId`
-naming mismatch between the model and the snapshot, and the CI workflow never
-having run on GitHub yet (it is only proven locally).
+Known debt after that, in order: the `hl`/`hlId` naming mismatch between the
+model and the snapshot (and `hl.name(0)` reporting "NormalNC"), the attributed-cell
+pixel comparison that was a pending and is now exact (drop the stale note when the
+plan is next revised), and the parity harness's remaining drivers.
+
+CI now runs on GitHub (five jobs plus a weekly upstream-drift workflow) and the
+first real runs paid for themselves: `node --test <dir>` is a module path on
+Node 22, Electron's packaged `chrome-sandbox` is not root-owned, `macos-14` never
+acquired a runner, a GPU-less runner needs the SwiftShader fallback, and one CI
+flake was a spec reading a frame one step early.

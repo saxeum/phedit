@@ -1,19 +1,21 @@
 name: test
 
-# Four tiers, cheapest first (docs/testing.md):
-#   unit    pure JS, no Electron, no nvim
+# Five jobs, cheapest first (docs/testing.md):
+#   lint    pure JS, no Electron, no nvim
 #   rpc     real nvim over msgpack-rpc, no Electron
 #   engine  the real app, frame snapshots (needs a display: xvfb on Linux)
-#   render  GPU/pixel invariants and goldens (one pinned runner only)
+#   render  GPU/pixel invariants and goldens
 #
-# Neovim is **pinned** for the gating jobs: the grid fixtures and pixel goldens
-# were recorded with 0.11.3, so a newer Neovim is a different engine, not a
-# regression. `stable`/`nightly` run as extra, non-blocking jobs so drift is
-# visible without closing the gate on the version we develop against.
+# Neovim is **pinned** here: the grid fixtures and pixel goldens were recorded
+# with 0.11.3, so a newer Neovim is a different engine, not a regression.
+# Tracking newer Neovim is a scheduled job (.github/workflows/upstream.yml), not
+# a per-push duplicate: protocol drift is worth knowing about weekly, not on
+# every commit, and a non-blocking job on every push only teaches people to
+# ignore red.
 
 on:
   push:
-    branches: [main, master]
+    branches: [master]
   pull_request:
   workflow_dispatch:
 
@@ -28,8 +30,7 @@ env:
   # Keep npm quiet and deterministic.
   npm_config_fund: 'false'
   npm_config_audit: 'false'
-  # The engine and render tiers pin this: fixtures and goldens were recorded
-  # with it (tools/capture-ui.js, test/render/golden).
+  # The fixture and golden version (tools/capture-ui.js, test/render/golden).
   NVIM_PINNED: v0.11.3
 
 jobs:
@@ -37,8 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
       - run: npm ci
@@ -46,65 +47,21 @@ jobs:
       - run: npm run test:unit
 
   rpc:
-    # Cheap enough to run against every version: this is the tier that documents
-    # protocol differences between Neovim versions.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-        nvim: ['v0.11.3', stable]
-    runs-on: ${{ matrix.os }}
+    # The protocol tier: msgpack framing and the engine lifecycle, without
+    # Electron. One OS is enough (the framing is pure JS and the lifecycle does
+    # not differ by platform); the app itself runs on both OSes in `engine`.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-
-      - name: Install Neovim (${{ matrix.nvim }})
+      - name: Install Neovim (${{ env.NVIM_PINNED }})
         run: |
           set -e
-          case "${{ runner.os }}" in
-            Linux) asset=nvim-linux-x86_64.tar.gz ;;
-            macOS) asset=nvim-macos-arm64.tar.gz ;;
-          esac
-          case "${{ matrix.nvim }}" in
-            stable) base=https://github.com/neovim/neovim/releases/latest/download ;;
-            nightly) base=https://github.com/neovim/neovim-releases/releases/download/nightly ;;
-            *) base="https://github.com/neovim/neovim/releases/download/${{ matrix.nvim }}" ;;
-          esac
-          curl -fsSL -o /tmp/nvim.tar.gz "$base/$asset"
-          mkdir -p "$HOME/nvim"
-          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-
-      - run: nvim --version
-      - run: npm ci
-      - run: npm run test:rpc
-
-  rpc-nightly:
-    # Informational: protocol drift shows up here, and it never blocks a merge.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: true
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-      - name: Install Neovim (nightly)
-        run: |
-          set -e
-          case "${{ runner.os }}" in
-            Linux) asset=nvim-linux-x86_64.tar.gz ;;
-            macOS) asset=nvim-macos-arm64.tar.gz ;;
-          esac
           curl -fsSL -o /tmp/nvim.tar.gz \
-            "https://github.com/neovim/neovim-releases/releases/download/nightly/$asset"
+            "https://github.com/neovim/neovim/releases/download/${NVIM_PINNED}/nvim-linux-x86_64.tar.gz"
           mkdir -p "$HOME/nvim"
           tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
           echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
@@ -113,8 +70,9 @@ jobs:
       - run: npm run test:rpc
 
   engine:
-    # Gating, on the Neovim the fixtures were recorded with. It needs only `lint`
-    # so a non-blocking rpc failure on nightly cannot skip the gate.
+    # The gate: the real app driving the pinned Neovim, on both OSes. macOS is
+    # where the product is used; Linux is where portable-only mistakes show up
+    # (the SUID sandbox, a machine without a GPU).
     needs: [lint]
     strategy:
       fail-fast: false
@@ -123,11 +81,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-
       - name: Install Neovim (${{ env.NVIM_PINNED }})
         run: |
           set -e
@@ -140,60 +97,11 @@ jobs:
           mkdir -p "$HOME/nvim"
           tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
           echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-
       - run: nvim --version
       - run: npm ci
-
       # Electron needs a display server on Linux, and a usable SUID sandbox: the
-      # packaged chrome-sandbox is not root-owned, so Electron aborts with
-      # "configured correctly" unless it is (the first CI run found this).
-      - name: Install xvfb
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb
-
-      - name: Fix the Electron sandbox (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo chown root:root node_modules/electron/dist/chrome-sandbox
-          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
-
-      - name: engine (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm run test:engine
-
-      - name: engine (macOS)
-        if: runner.os == 'macOS'
-        run: npm run test:engine
-
-  engine-latest:
-    # Same app, newer engine: expected to find differences, never blocks.
-    needs: [lint]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-      - name: Install Neovim (stable)
-        run: |
-          set -e
-          case "${{ runner.os }}" in
-            Linux) asset=nvim-linux-x86_64.tar.gz ;;
-            macOS) asset=nvim-macos-arm64.tar.gz ;;
-          esac
-          curl -fsSL -o /tmp/nvim.tar.gz \
-            "https://github.com/neovim/neovim/releases/latest/download/$asset"
-          mkdir -p "$HOME/nvim"
-          tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
-          echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
-      - run: nvim --version
-      - run: npm ci
+      # packaged chrome-sandbox is not root-owned, so Electron aborts unless it
+      # is (both found by CI, not locally).
       - name: Install xvfb
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb
@@ -210,15 +118,14 @@ jobs:
         run: npm run test:engine
 
   render:
-    # Tier 2: pixel goldens are recorded on macOS, so they only gate a macOS
-    # runner. The PIXEL_TEST gate is on the job, not the suite. `macos-14` never
-    # acquired a runner (cancelled in a second, no steps), so this uses the
-    # `macos-latest` label, which does.
+    # Tier 2: the framebuffer compared with the app's own rasterisation, glyph ink
+    # against the font outlines, palette-only pixels, and the PNG goldens (which
+    # are a recording of one geometry: at device pixel ratio 2, pinned here).
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
       - name: Install Neovim (${{ env.NVIM_PINNED }})
@@ -229,23 +136,20 @@ jobs:
           tar -xzf /tmp/nvim.tar.gz -C "$HOME/nvim" --strip-components=1
           echo "$HOME/nvim/bin" >> "$GITHUB_PATH"
       - run: npm ci
-      - name: render (goldens are recorded on one machine, at dpr 2)
+      - name: render
         run: npm run test:render
         env:
           PHEDIT_DSF: '2'
-      # Latency is measured against a baseline recorded on a development Mac; a
-      # shared, virtualised runner is an order of magnitude slower and far too
-      # variable to gate on (one run measured a 186 ms terminal echo after a
-      # flood, against ~20 ms here). So it runs, reports, and does not block.
+      # Latency is compared with a baseline recorded on a development Mac; a
+      # shared virtualised runner is far too variable to gate on (one run
+      # measured a 186 ms terminal echo against ~20 ms here). Reported, not gating.
       - name: perf (informational - runner speed is not representative)
         run: npm run test:perf
         continue-on-error: true
 
   test:
-    # The single required status check (the branch protection rule names it), the
-    # same shape as a one-job workflow: it only reports that the gating tiers are
-    # green. Informational jobs (rpc-nightly, engine-latest) are deliberately not
-    # in `needs`.
+    # The single required status check. Branch protection names this context, so
+    # it must exist as one job rather than a matrix cell.
     needs: [lint, rpc, engine, render]
     runs-on: ubuntu-latest
     timeout-minutes: 5
