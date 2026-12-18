@@ -203,18 +203,32 @@ with a latency measurement in hand.
 ## 7. Phases
 
 1. **`nvim-lib`, RPC client only. DONE.** <https://github.com/saxeum/nvim-lib>,
-   tag `v0.1.0`. The merged client (spawn-or-inject, all three message types,
-   multi-handler notify, exit callbacks, `close()` with SIGKILL fallback) plus
+   at `v0.1.2` after the phase-2 fixes below. The merged client (spawn-or-inject,
+   all three message types, multi-handler notify, `callFunction`, exit callbacks,
+   `close()` with SIGKILL fallback) plus
    the ext codec with the declining `encode` from 5a. phedit's 23 client tests
    moved over 1:1 and a real-nvim suite (13 cases) was added; that suite found a
    bug present in neither original client -- `close()` left the client accepting
    requests until the child really exited, so a request issued after `close()`
    hung on a dead pipe. State is now two flags (`closed`, `settled`).
-2. **Both apps switch to it. phedit DONE; gryce pending.** phedit's
-   `src/main/nvim-rpc.js` and `test/rpc/client.test.js` are deleted and
-   `nvim-backend.js` uses `createClient({ proc })`. `npm test` (23 engine specs,
-   18 rpc, 102 unit, lint, render, perf p50 1.9 ms) is green. gryce's
-   `createClient` still needs the same treatment.
+2. **Both apps switch to it. DONE.** phedit: `src/main/nvim-rpc.js` and
+   `test/rpc/client.test.js` deleted, `nvim-backend.js` uses
+   `createClient({ proc })`, merged in phedit#10 and phedit#11 (v0.1.2). gryce:
+   `src/main/nvim.js` deleted, its 72 request call sites converted to the array
+   form (checked: no call with more than two top-level arguments remains),
+   merged in gryce#26. Both suites are at their pre-port numbers
+   (phedit: 23/23 engine specs; gryce: 283 tests, 281 pass, the one failure
+   pre-existing and unrelated).
+
+   The port found a real bug in the shared client, caught by gryce's own test:
+   the lib delivered `onExit` and resolved `close()` on **stdout stream end**,
+   which happens before the process is reaped. `close()` therefore returned while
+   the child was alive, and `onExit` reported `code: null` instead of the real
+   exit code -- gryce uses that code to tell an ordinary SIGTERM shutdown from a
+   crash, so every exit was mislabelled. Fixed in v0.1.2 by separating
+   `transportClosed()` (pipe done) from `finish()` (process gone); both orderings
+   are pinned in the lib's fake-child suite. Worth keeping in mind for phase 3:
+   the shared code is exercised by two apps' tests, and that is what found this.
 3. **The grid, per the section 6 decision.** If (B): move gryce's `grid.js`,
    add phedit's `set_title` / `hl_group_set` / highlight cases and its
    `{ text, hlId }` shape behind an adapter, make it dual-mode, and both consume
