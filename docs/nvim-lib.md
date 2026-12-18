@@ -195,3 +195,5 @@ with a latency measurement in hand.
    the earlier phrase "webgl-nvim library" named the renderer, which this is not.
 3. **Versioning.** A tag per release, or track a branch? A tag keeps each app's
    upgrade a deliberate act.
+
+<!-- gate verification: docs-only PR -->
