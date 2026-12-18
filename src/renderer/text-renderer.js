@@ -697,10 +697,15 @@
       this._resetBatches();
       const rects = this.gridBatch('regular');
       // One allocation for the largest batch; each pass uploads only its own.
+      // `instanceData` is allocated here too: the line renderer shares the
+      // capacity counter and writes into `instanceData`, so growing one without
+      // the other leaves it pushing into a zero-length array (a grid -> line
+      // switch, which the render spec does).
       gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
       if (this.instanceCapacity < maxPerBatch) {
         this.instanceCapacity = maxPerBatch;
-        gl.bufferData(gl.ARRAY_BUFFER, maxPerBatch * FLOATS_PER_INSTANCE * 4, gl.DYNAMIC_DRAW);
+        this.instanceData = new Float32Array(maxPerBatch * FLOATS_PER_INSTANCE);
+        gl.bufferData(gl.ARRAY_BUFFER, this.instanceData.byteLength, gl.DYNAMIC_DRAW);
       }
 
       const yOf = (row) => L.firstBaseline + row * L.lineH;
